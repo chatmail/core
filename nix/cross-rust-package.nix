@@ -26,15 +26,14 @@ rustPlatform.buildRustPackage {
 
   nativeBuildInputs = [
     pkgsCross.buildPackages.perl # Needed to build vendored OpenSSL.
+  ] ++ pkgsCross.lib.optionals pkgsCross.stdenv.buildPlatform.isDarwin [
+    pkgsCross.buildPackages.libiconv
   ];
   buildInputs = pkgsCross.lib.optionals pkgsCross.stdenv.hostPlatform.isDarwin [
     pkgsCross.libiconv
   ];
   auditable = false; # Avoid cargo-auditable failures.
   doCheck = false; # Disable test as it requires network access.
-
-  CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS = "-Clink-args=-L${pkgsCross.libiconv}/lib";
-  CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS = "-Clink-args=-L${pkgsCross.libiconv}/lib";
 
   # Similar to Cargo "strip = true"
   stripAllList = [ "bin" ];
