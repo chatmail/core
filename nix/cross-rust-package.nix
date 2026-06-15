@@ -2,10 +2,18 @@
 arch: packageName:
 let
   crossTarget = arch2targets."${arch}";
-  pkgsCross = import nixpkgs {
-    inherit system;
-    crossSystem.config = crossTarget;
-  };
+  pkgsCross =
+    # Workaround for <https://github.com/NixOS/nixpkgs/issues/420029#issuecomment-4538396321>
+    if system == "aarch64-darwin" && crossTarget == "aarch64-apple-darwin" then
+      import nixpkgs
+        {
+          inherit system;
+        }
+    else
+      import nixpkgs {
+        inherit system;
+        crossSystem.config = crossTarget;
+      };
   rustTarget = pkgsCross.stdenv.hostPlatform.rust.cargoShortTarget;
   toolchain = fenixPkgs.combine [
     fenixPkgs.stable.rustc
