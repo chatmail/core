@@ -38,13 +38,6 @@ async fn test_account_event() -> Result<()> {
         .get_matching(|evt| matches!(evt, EventType::AccountsChanged))
         .await;
 
-    // create closed account
-    tracker.clear_events();
-    manager.add_closed_account().await?;
-    tracker
-        .get_matching(|evt| matches!(evt, EventType::AccountsChanged))
-        .await;
-
     Ok(())
 }
 
@@ -98,7 +91,7 @@ async fn test_import_backup() -> Result<()> {
     let context1 = tcm.alice().await;
     let backup_dir = tempfile::tempdir().unwrap();
     assert!(
-        imex(&context1, ImexMode::ExportBackup, backup_dir.path(), None)
+        imex(&context1, ImexMode::ExportBackup, backup_dir.path())
             .await
             .is_ok()
     );
@@ -107,7 +100,7 @@ async fn test_import_backup() -> Result<()> {
     assert!(!context2.is_configured().await?);
     context2.evtracker.clear_events();
     let backup = has_backup(&context2, backup_dir.path()).await?;
-    imex(&context2, ImexMode::ImportBackup, backup.as_ref(), None).await?;
+    imex(&context2, ImexMode::ImportBackup, backup.as_ref()).await?;
     assert!(context2.is_configured().await?);
     wait_for_item_changed(&context2).await;
     Ok(())

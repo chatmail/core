@@ -5920,7 +5920,7 @@ async fn test_restore_backup_after_60_days() -> Result<()> {
     bob_chat_id.accept(bob).await?;
 
     // Alice exports a backup.
-    imex(alice, ImexMode::ExportBackup, backup_dir.path(), None).await?;
+    imex(alice, ImexMode::ExportBackup, backup_dir.path()).await?;
 
     remove_contact_from_chat(alice, alice_chat_id, alice_charlie_contact_id).await?;
     assert_eq!(get_chat_contacts(alice, alice_chat_id).await?.len(), 2);
@@ -5961,7 +5961,7 @@ async fn test_restore_backup_after_60_days() -> Result<()> {
     tcm.section("Alice imports old backup");
     let alice = &tcm.unconfigured().await;
     let backup = has_backup(alice, backup_dir.path()).await?;
-    imex(alice, ImexMode::ImportBackup, backup.as_ref(), None).await?;
+    imex(alice, ImexMode::ImportBackup, backup.as_ref()).await?;
 
     // Alice thinks Charlie is in the chat, but does not know about Fiona.
     assert_eq!(get_chat_contacts(alice, alice_chat_id).await?.len(), 3);

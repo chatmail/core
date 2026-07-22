@@ -293,7 +293,7 @@ async fn test_autocrypt2_import_export() -> Result<()> {
     let tsk_before = key::load_self_secret_key(alice).await?;
 
     let backup_dir = tempfile::tempdir().unwrap();
-    imex::imex(alice, ImexMode::ExportBackup, backup_dir.path(), None).await?;
+    imex::imex(alice, ImexMode::ExportBackup, backup_dir.path()).await?;
 
     for _ in 1..200 {
         SystemTime::shift(Duration::from_secs(5 * 24 * 3600));
@@ -303,7 +303,7 @@ async fn test_autocrypt2_import_export() -> Result<()> {
     let alice2 = &tcm.unconfigured().await;
     alice2.set_config_bool(Config::Autocrypt2, true).await?;
     let backup = imex::has_backup(alice2, backup_dir.path()).await?;
-    imex::imex(alice2, ImexMode::ImportBackup, backup.as_ref(), None).await?;
+    imex::imex(alice2, ImexMode::ImportBackup, backup.as_ref()).await?;
 
     let tsk_after = key::load_self_secret_key(alice).await?;
     assert_eq!(tsk_after.secret_subkeys.len(), 11);
@@ -335,7 +335,7 @@ async fn test_autocrypt2_import_keeps_more_than_one_key() -> Result<()> {
     key::ensure_secret_key_exists(alice).await?;
 
     let backup_dir = tempfile::tempdir().unwrap();
-    imex::imex(alice, ImexMode::ExportBackup, backup_dir.path(), None).await?;
+    imex::imex(alice, ImexMode::ExportBackup, backup_dir.path()).await?;
 
     // We generate one key per 5 days, so this should generate 3 keys.
     SystemTime::shift(Duration::from_secs(15 * 24 * 3600));
@@ -343,7 +343,7 @@ async fn test_autocrypt2_import_keeps_more_than_one_key() -> Result<()> {
     let alice2 = &tcm.unconfigured().await;
     alice2.set_config_bool(Config::Autocrypt2, true).await?;
     let backup = imex::has_backup(alice2, backup_dir.path()).await?;
-    imex::imex(alice2, ImexMode::ImportBackup, backup.as_ref(), None).await?;
+    imex::imex(alice2, ImexMode::ImportBackup, backup.as_ref()).await?;
 
     let tsk_after = key::load_keypair(alice2)
         .await?

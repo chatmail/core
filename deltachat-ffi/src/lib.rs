@@ -116,77 +116,6 @@ pub unsafe extern "C" fn dc_context_new(
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_context_new_closed(dbfile: *const libc::c_char) -> *mut dc_context_t {
-    setup_panic!();
-
-    if dbfile.is_null() {
-        eprintln!("ignoring careless call to dc_context_new_closed()");
-        return ptr::null_mut();
-    }
-
-    let id = rand::random();
-    match block_on(
-        ContextBuilder::new(unsafe { as_path(dbfile) }.to_path_buf())
-            .with_id(id)
-            .build(),
-    ) {
-        Ok(context) => Box::into_raw(Box::new(context)),
-        Err(err) => {
-            eprintln!("failed to create context: {err:#}");
-            ptr::null_mut()
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_context_open(
-    context: *mut dc_context_t,
-    passphrase: *const libc::c_char,
-) -> libc::c_int {
-    if context.is_null() {
-        eprintln!("ignoring careless call to dc_context_open()");
-        return 0;
-    }
-
-    let ctx = unsafe { &*context };
-    let passphrase = to_string_lossy(passphrase);
-    block_on(ctx.open(passphrase))
-        .context("dc_context_open() failed")
-        .log_err(ctx)
-        .map(|b| b as libc::c_int)
-        .unwrap_or(0)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_context_change_passphrase(
-    context: *mut dc_context_t,
-    passphrase: *const libc::c_char,
-) -> libc::c_int {
-    if context.is_null() {
-        eprintln!("ignoring careless call to dc_context_change_passphrase()");
-        return 0;
-    }
-
-    let ctx = unsafe { &*context };
-    let passphrase = to_string_lossy(passphrase);
-    block_on(ctx.change_passphrase(passphrase))
-        .context("dc_context_change_passphrase() failed")
-        .log_err(ctx)
-        .is_ok() as libc::c_int
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_context_is_open(context: *mut dc_context_t) -> libc::c_int {
-    if context.is_null() {
-        eprintln!("ignoring careless call to dc_context_is_open()");
-        return 0;
-    }
-
-    let ctx = unsafe { &*context };
-    block_on(ctx.is_open()) as libc::c_int
-}
-
 /// Release the context structure.
 ///
 /// This function releases the memory of the `dc_context_t` structure.
@@ -2254,9 +2183,9 @@ pub unsafe extern "C" fn dc_get_contact(
     })
 }
 
-fn spawn_imex(ctx: Context, what: imex::ImexMode, param1: String, passphrase: Option<String>) {
+fn spawn_imex(ctx: Context, what: imex::ImexMode, param1: String) {
     spawn(async move {
-        imex::imex(&ctx, what, param1.as_ref(), passphrase)
+        imex::imex(&ctx, what, param1.as_ref())
             .await
             .context("IMEX failed")
             .log_err(&ctx)
@@ -2268,7 +2197,7 @@ pub unsafe extern "C" fn dc_imex(
     context: *mut dc_context_t,
     what_raw: libc::c_int,
     param1: *const libc::c_char,
-    param2: *const libc::c_char,
+    _param2: *const libc::c_char,
 ) {
     if context.is_null() {
         eprintln!("ignoring careless call to dc_imex()");
@@ -2281,12 +2210,11 @@ pub unsafe extern "C" fn dc_imex(
             return;
         }
     };
-    let passphrase = to_opt_string_lossy(param2);
 
     let ctx = unsafe { &*context };
 
     if let Some(param1) = to_opt_string_lossy(param1) {
-        spawn_imex(ctx.clone(), what, param1, passphrase);
+        spawn_imex(ctx.clone(), what, param1);
     } else {
         eprintln!("dc_imex called without a valid directory");
     }
@@ -4476,27 +4404,6 @@ pub unsafe extern "C" fn dc_accounts_add_account(accounts: *const dc_accounts_t)
     block_on(async move {
         let mut accounts = accounts.write().await;
         match accounts.add_account().await {
-            Ok(id) => id,
-            Err(err) => {
-                accounts.emit_event(EventType::Error(format!("Failed to add account: {err:#}")));
-                0
-            }
-        }
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_accounts_add_closed_account(accounts: *const dc_accounts_t) -> u32 {
-    if accounts.is_null() {
-        eprintln!("ignoring careless call to dc_accounts_add_closed_account()");
-        return 0;
-    }
-
-    let accounts = unsafe { &*accounts };
-
-    block_on(async move {
-        let mut accounts = accounts.write().await;
-        match accounts.add_closed_account().await {
             Ok(id) => id,
             Err(err) => {
                 accounts.emit_event(EventType::Error(format!("Failed to add account: {err:#}")));
