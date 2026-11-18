@@ -125,14 +125,22 @@ fn select_pk_for_encryption(
             if let Some(expiration_duration) = signature
                 .key_expiration_time()
                 .and_then(|duration| duration.as_secs())
-                && now.as_secs()
-                    > subkey
-                        .created_at()
-                        .as_secs()
-                        .saturating_add(expiration_duration)
             {
-                // Key is expired.
-                return None;
+                // Check if the key validity window has started.
+                //
+                // We check this only for expiring subkeys on purpose.
+                // We still want to use non-expiring subkeys as a fallback
+                // in case our clock is in the past or the contact's key is in the future.
+                let created_at = subkey.created_at().as_secs();
+                if created_at > now.as_secs() {
+                    // The key is not valid yet.
+                    return None;
+                }
+
+                if now.as_secs() > created_at.saturating_add(expiration_duration) {
+                    // Key is expired.
+                    return None;
+                }
             }
             Some((subkey, signature))
         })
