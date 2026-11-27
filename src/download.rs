@@ -7,7 +7,6 @@ use deltachat_derive::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
 use tokio::sync::MutexGuard;
 
-use crate::config::Config;
 use crate::context::Context;
 use crate::imap::session::Session;
 use crate::log::warn;
@@ -171,14 +170,6 @@ pub(crate) async fn download_msg(
             _fetch_msgs_lock_guard,
         )
         .await?;
-
-    if !context.get_config_bool(Config::BccSelf).await? {
-        // Now that the message was downloaded, it was likely marked for deletion;
-        // trigger the deletion by interrupting the inbox folder.
-        // This is mainly needed to make the tests pass;
-        // on real devices, it would be fine to delete the message at the next iteration.
-        context.scheduler.interrupt_inbox().await;
-    }
 
     Ok(Some(()))
 }
