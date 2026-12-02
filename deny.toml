@@ -13,28 +13,13 @@ ignore = [
     # rPGP also ignores this advisory: <https://github.com/rpgp/rpgp/pull/923>
     "RUSTSEC-2026-0620",
 
-    # Unmaintained instant
-    "RUSTSEC-2024-0384",
-
-    # Unmaintained paste
-    "RUSTSEC-2024-0436",
-
     # Unmaintained chrono
     # <https://github.com/chatmail/async-imap/issues/165>
     "RUSTSEC-2026-0543",
 
-    # Unmaintained pin-utils
-    # <https://rustsec.org/advisories/RUSTSEC-2026-0441>
-    "RUSTSEC-2026-0441",
-
     # Unmaintained astral-tokio-tar
     # <https://rustsec.org/advisories/RUSTSEC-2026-0440>
     "RUSTSEC-2026-0440",
-
-    # Unmaintained rustls-pemfile
-    # It is a transitive dependency of iroh 0.35.0,
-    # this should be fixed by upgrading to iroh 1.0 once it is released.
-    "RUSTSEC-2025-0134",
 
     # rustls-webpki v0.102.8
     # We cannot upgrade to >=0.103.10 because
