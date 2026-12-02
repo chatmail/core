@@ -7,6 +7,12 @@ ignore = [
     # <https://rustsec.org/advisories/RUSTSEC-2023-0071>
     "RUSTSEC-2023-0071",
 
+    # Minor issue in curve25519-dalek with AVX-512 backend.
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0620>
+    # curve25519-dalek is a transitive dependency of rPGP.
+    # rPGP also ignores this advisory: <https://github.com/rpgp/rpgp/pull/923>
+    "RUSTSEC-2026-0620",
+
     # Unmaintained instant
     "RUSTSEC-2024-0384",
 
