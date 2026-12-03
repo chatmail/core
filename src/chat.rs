@@ -2773,11 +2773,7 @@ async fn create_send_msg_jobs(context: &Context, msg: &mut Message) -> Result<Ve
 
     if needs_encryption && !is_encrypted {
         message::set_msg_failed(context, msg, "Can't send unencrypted messages.").await?;
-        bail!(
-            "Can't send unencrypted messages {} - {:?}",
-            msg.id,
-            needs_encryption
-        );
+        bail!("Can't send unencrypted messages {}", msg.id);
     }
 
     msg.subject.clone_from(&side_effects.subject);

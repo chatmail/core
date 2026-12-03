@@ -757,13 +757,13 @@ WHERE fingerprint='' AND id>9 AND name!='';
 
 UPDATE contacts
 SET authname=authname || ' (' || addr || ')'
-WHERE fingerprint='' AND id>9 AND name='' AND authname!='';
+WHERE fingerprint='' AND id>9 AND authname!='';
 
 UPDATE contacts
 SET authname=addr
-WHERE fingerprint='' AND id>9 AND name='' AND authname='';
+WHERE fingerprint='' AND id>9 AND authname='';
 
--- Also update the names of the chats:
+-- Also update the names of single (type = 100) chats:
 UPDATE chats
 SET name = (
     SELECT CASE
@@ -797,6 +797,9 @@ AND EXISTS (
             include_bytes!("../../assets/icon-unencrypted.png"),
             "icon-unencrypted.png",
         )?;
+
+        // This removes params like `ListId`, `ListPost`, `StatusTimestamp`, `AvatarTimestamp`.
+        // This is fine because we only need these chats and contacts as read-only stubs.
         let new_param = &format!("i={}", blob.as_name());
         transaction.execute(
             "UPDATE chats SET param=? WHERE id IN (SELECT chat_id FROM temp.legacy_unencrypted_chats)",
@@ -811,7 +814,9 @@ AND EXISTS (
             "SELECT value FROM config WHERE keyname='force_encryption'",
             (),
         )?;
-        if force_encryption == Some("0".to_string()) {
+        let bot: Option<String> =
+            transaction.query_get_value("SELECT value FROM config WHERE keyname='bot'", ())?;
+        if force_encryption == Some("0".to_string()) && bot != Some("1".to_string()) {
             transaction.execute(
                 "INSERT OR REPLACE INTO config (keyname, value) VALUES (?, '1')",
                 (SHOW_UNENCRYPTED_DEVICE_MSG,),

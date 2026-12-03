@@ -210,10 +210,14 @@ pub enum Param {
     ///
     /// The List-Post address is the email address where the user can write to in order to
     /// post something to the mailing list.
+    ///
+    /// Deprecated 2026-12, mailing lists are unencrypted and no longer supported.
     ListPost = b'p',
 
     /// For Contacts: If this is the List-Post address of a mailing list, contains
     /// the List-Id of the mailing list (which is also used as the group id of the chat).
+    ///
+    /// Deprecated 2026-12, mailing lists are unencrypted and no longer supported.
     ListId = b's',
 
     /// For Contacts: timestamp of status (aka signature or footer) update.

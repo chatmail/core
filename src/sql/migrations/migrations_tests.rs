@@ -258,15 +258,18 @@ async fn context_before_unencrypted_migration() -> TestContext {
         .await
 }
 
-/// Adds legacy data: a 1:1 chat (chat 10), an ad-hoc group (chat 11),
-/// a mailing list (chat 12) and an address-contact (contact 10).
+/// Adds legacy data: a single chat (chat 10), an ad-hoc group (chat 11),
+/// a mailing list (chat 12) and address-contacts (contacts 10-13).
 async fn add_legacy_data(t: &TestContext) -> Result<()> {
     t.sql
         .call_write(|conn| {
             conn.execute_batch(
                 r#"
-INSERT INTO contacts (id, name, addr, origin, fingerprint)
-    VALUES (10, 'Bob', 'bob@example.net', 16384, '');
+INSERT INTO contacts (id, name, authname, addr, origin, fingerprint) VALUES
+    (10, 'Bob', '', 'bob@example.net', 16384, ''),
+    (11, 'Claire', 'Claire Auth', 'claire@example.net', 16384, ''),
+    (12, '', 'Dave Auth', 'dave@example.net', 16384, ''),
+    (13, '', '', 'eve@example.net', 16384, '');
 INSERT INTO chats (id, type, name, grpid) VALUES
     (10, 100, 'Bob', ''),
     (11, 120, 'Thread', ''),
@@ -279,10 +282,10 @@ INSERT INTO chats_contacts (chat_id, contact_id) VALUES
         .await
 }
 
-/// Legacy unencrypted 1:1 chats get the email address put into the name,
+/// Legacy unencrypted single chats get the email address put into the name,
 /// and get the "unencrypted" avatar.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_unencrypted_chats_migration_1to1_chat() -> Result<()> {
+async fn test_unencrypted_chats_migration_single_chat() -> Result<()> {
     let t = &context_before_unencrypted_migration().await;
     add_legacy_data(t).await?;
     t.sql.run_migrations(t).await?;
@@ -298,6 +301,43 @@ async fn test_unencrypted_chats_migration_1to1_chat() -> Result<()> {
         chat.why_cant_send(t).await?,
         Some(chat::CantSendReason::MissingKey)
     );
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_unencrypted_chats_migration_contact_names() -> Result<()> {
+    let t = &context_before_unencrypted_migration().await;
+    add_legacy_data(t).await?;
+    t.sql.run_migrations(t).await?;
+
+    for (id, name, authname, display_name) in [
+        (
+            10,
+            "Bob (bob@example.net)",
+            "bob@example.net",
+            "Bob (bob@example.net)",
+        ),
+        (
+            11,
+            "Claire (claire@example.net)",
+            "Claire Auth (claire@example.net)",
+            "Claire (claire@example.net)",
+        ),
+        (
+            12,
+            "",
+            "Dave Auth (dave@example.net)",
+            "Dave Auth (dave@example.net)",
+        ),
+        (13, "", "eve@example.net", "eve@example.net"),
+    ] {
+        let contact = Contact::get_by_id(t, ContactId::new(id)).await?;
+        assert_eq!(contact.get_name(), name);
+        assert_eq!(contact.get_authname(), authname);
+        assert_eq!(contact.get_display_name(), display_name);
+        assert_eq!(contact.origin, Origin::Hidden);
+    }
 
     Ok(())
 }
@@ -330,16 +370,24 @@ async fn test_unencrypted_chats_migration_readonly_groups() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_unencrypted_chats_migration_device_msg() -> Result<()> {
-    for (force_encryption, has_legacy_data, expect_device_msg) in [
-        (Some("0"), true, true),
-        (Some("1"), true, false),
-        (None, true, false),
-        (Some("0"), false, false),
+    for (force_encryption, bot, has_legacy_data, expect_device_msg) in [
+        // The device message is shown if `force_encryption` was set to 0
+        // AND it's not a bot AND there are legacy contacts/chats:
+        (Some("0"), None, true, true),
+        (Some("0"), Some("0"), true, true),
+        // In other cases, no device message is shown:
+        (Some("0"), Some("1"), true, false), // A bot
+        (Some("1"), None, true, false),      // `force_encryption` was on
+        (None, None, true, false),           // `force_encryption` was on
+        (Some("0"), None, false, false),     // No legacy data
+        (Some("1"), None, false, false),     // No legacy data and `force_encryption` was on
+        (None, None, false, false),          // No legacy data and `force_encryption` was on
     ] {
         let t = &context_before_unencrypted_migration().await;
         t.sql
             .set_raw_config("force_encryption", force_encryption)
             .await?;
+        t.sql.set_raw_config("bot", bot).await?;
         if has_legacy_data {
             add_legacy_data(t).await?;
         }
