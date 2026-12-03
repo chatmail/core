@@ -2885,8 +2885,7 @@ async fn test_can_send_group() -> Result<()> {
     let alice = &tcm.alice().await;
     let bob = &tcm.bob().await;
 
-    let chat_id = alice.create_chat(bob).await.id;
-    let chat = Chat::load_from_db(alice, chat_id).await?;
+    let chat = alice.create_chat(bob).await;
     assert!(chat.can_send(alice).await?);
 
     let chat_id = create_group(alice, "foo").await?;
