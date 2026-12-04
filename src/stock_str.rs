@@ -397,9 +397,6 @@ https://delta.chat/donate"))]
     ))]
     ProxyEnabledDescription = 221,
 
-    #[strum(props(fallback = "Messages in this chat use classic email and are not encrypted."))]
-    ChatUnencryptedExplanation = 230,
-
     #[strum(props(fallback = "Outgoing audio call"))]
     OutgoingAudioCall = 232,
 
@@ -1235,11 +1232,6 @@ pub(crate) fn proxy_enabled(context: &Context) -> String {
 /// Stock string: `You are using a proxy. If you're having trouble connecting, try a different proxy.`.
 pub(crate) fn proxy_description(context: &Context) -> String {
     translated(context, StockMessage::ProxyEnabledDescription)
-}
-
-/// Stock string: `Messages in this chat use classic email and are not encrypted.`.
-pub(crate) fn chat_unencrypted_explanation(context: &Context) -> String {
-    translated(context, StockMessage::ChatUnencryptedExplanation)
 }
 
 impl Viewtype {

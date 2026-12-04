@@ -469,7 +469,9 @@ async fn test_in_reply_to() -> Result<()> {
     let bob = &tcm.bob().await;
     let charlie = &tcm.charlie().await;
 
-    let alice_group_id = alice.create_group_with_members("foo", &[bob, charlie]).await;
+    let alice_group_id = alice
+        .create_group_with_members("foo", &[bob, charlie])
+        .await;
     let sent = alice.send_text(alice_group_id, "hello foo").await;
     let group_msg = bob.recv_msg(&sent).await;
 
@@ -487,11 +489,16 @@ async fn test_in_reply_to() -> Result<()> {
     .await?;
     let mua_msg = receive_imf(bob, raw.as_bytes(), false).await?.unwrap();
     let bob_alice_id = bob.add_or_lookup_contact_id(alice).await;
-    assert_eq!(get_chat_contacts(bob, mua_msg.chat_id).await?, [bob_alice_id]);
+    assert_eq!(
+        get_chat_contacts(bob, mua_msg.chat_id).await?,
+        [bob_alice_id]
+    );
 
     let bob_charlie_id = bob.add_or_lookup_contact_id(charlie).await;
     for parent_rfc724_mid in [group_msg.rfc724_mid.as_str(), "alice-mail@example.org"] {
-        tcm.section(&format!("Charlie replies to all, parent {parent_rfc724_mid}"));
+        tcm.section(&format!(
+            "Charlie replies to all, parent {parent_rfc724_mid}"
+        ));
         let raw = test_utils::encrypt_raw_message(
             charlie,
             &[alice, bob],

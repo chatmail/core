@@ -2039,16 +2039,43 @@ async fn test_contact_request_archive() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_chat_get_color() -> Result<()> {
     let t = TestContext::new().await;
-    let chat_id = create_group_unencrypted(&t, "a chat").await?;
+    let chat_id = create_legacy_adhoc_group(&t, "a chat").await?;
     let color1 = Chat::load_from_db(&t, chat_id).await?.get_color(&t).await?;
     assert_eq!(color1, 0x6239dc);
 
     // upper-/lowercase makes a difference for the colors, these are different groups
     // (in contrast to email addresses, where upper-/lowercase is ignored in practise)
     let t = TestContext::new().await;
-    let chat_id = create_group_unencrypted(&t, "A CHAT").await?;
+    let chat_id = create_legacy_adhoc_group(&t, "A CHAT").await?;
     let color2 = Chat::load_from_db(&t, chat_id).await?.get_color(&t).await?;
     assert_ne!(color2, color1);
+    Ok(())
+}
+
+async fn create_legacy_adhoc_group(t: &TestContext, name: &str) -> Result<ChatId> {
+    let row_id = t
+        .sql
+        .insert(
+            "INSERT INTO chats (type, name, grpid) VALUES (?, ?, '')",
+            (Chattype::Group, name),
+        )
+        .await?;
+    Ok(ChatId::new(u32::try_from(row_id)?))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_group_needs_grpid() -> Result<()> {
+    let t = &TestContext::new_alice().await;
+    assert!(
+        create_group_ext(t, Nosync, "".to_string(), "foo")
+            .await
+            .is_err()
+    );
+    assert!(
+        ChatId::create_multiuser_record(t, Chattype::Group, "", "foo", Blocked::Not, None, time())
+            .await
+            .is_err()
+    );
     Ok(())
 }
 
