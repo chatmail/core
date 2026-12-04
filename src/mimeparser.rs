@@ -667,8 +667,6 @@ impl MimeMessage {
                 let part = Part {
                     typ: Viewtype::Text,
                     msg: txt.to_string(),
-                    // Don't change the error prefix for now,
-                    // receive_imf.rs:lookup_chat_by_reply() checks it.
                     error: Some(format!("Decrypting failed: {err:#}")),
                     ..Default::default()
                 };

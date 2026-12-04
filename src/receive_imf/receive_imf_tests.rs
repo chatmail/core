@@ -460,51 +460,62 @@ async fn test_many_images() {
     );
 }
 
-/// Test that classical MUA messages are assigned to group chats based on the `In-Reply-To`
-/// header.
+/// Tests that classical MUA replies without group ID are assigned to the single chat
+/// with the sender, not to the chat of the message they reply to.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_in_reply_to() {
+async fn test_in_reply_to() -> Result<()> {
     let mut tcm = TestContextManager::new();
     let alice = &tcm.alice().await;
-    let t = &tcm.bob().await;
+    let bob = &tcm.bob().await;
     let charlie = &tcm.charlie().await;
 
-    // Receive message from Alice about group "foo".
-    let alice_chat_id = alice.create_group_with_members("foo", &[t, charlie]).await;
-    let sent = alice.send_text(alice_chat_id, "hello foo").await;
-    let rfc724_mid = sent.load_from_db().await.rfc724_mid;
-    let group_msg = t.recv_msg(&sent).await;
+    let alice_group_id = alice.create_group_with_members("foo", &[bob, charlie]).await;
+    let sent = alice.send_text(alice_group_id, "hello foo").await;
+    let group_msg = bob.recv_msg(&sent).await;
 
-    // Receive reply from Charlie without group ID but with In-Reply-To header.
     let raw = test_utils::encrypt_raw_message(
-        charlie,
-        &[alice, t],
-        format!(
-            "Received: (Postfix, from userid 1000); Mon, 4 Dec 2006 14:51:39 +0100 (CET)\n\
-             From: charlie@example.net\n\
-             To: alice@example.org, bob@example.net\n\
-             Subject: Re: foo\n\
-             Message-ID: <message@example.net>\n\
-             In-Reply-To: <{rfc724_mid}>\n\
-             Date: Sun, 22 Mar 2020 22:37:57 +0000\n\
-             \n\
-             reply foo\n"
-        )
-        .as_bytes(),
+        alice,
+        &[bob, charlie],
+        b"From: alice@example.org\n\
+          To: bob@example.net, charlie@example.net\n\
+          Subject: Mail from Alice\n\
+          Message-ID: <alice-mail@example.org>\n\
+          Date: Sun, 22 Mar 2020 22:37:57 +0000\n\
+          \n\
+          hello from Alice's MUA\n",
     )
-    .await
-    .unwrap();
-    receive_imf(t, raw.as_bytes(), false).await.unwrap();
+    .await?;
+    let mua_msg = receive_imf(bob, raw.as_bytes(), false).await?.unwrap();
+    let bob_alice_id = bob.add_or_lookup_contact_id(alice).await;
+    assert_eq!(get_chat_contacts(bob, mua_msg.chat_id).await?, [bob_alice_id]);
 
-    let msg = t.get_last_msg().await;
-    assert_eq!(msg.get_text(), "reply foo");
-
-    // Check that reply got into the same chat as the original message.
-    assert_eq!(msg.chat_id, group_msg.chat_id);
-
-    // Make sure we looked at real chat ID and do not just
-    // test that both messages got into the same virtual chat.
-    assert!(!msg.chat_id.is_special());
+    let bob_charlie_id = bob.add_or_lookup_contact_id(charlie).await;
+    for parent_rfc724_mid in [group_msg.rfc724_mid.as_str(), "alice-mail@example.org"] {
+        tcm.section(&format!("Charlie replies to all, parent {parent_rfc724_mid}"));
+        let raw = test_utils::encrypt_raw_message(
+            charlie,
+            &[alice, bob],
+            format!(
+                "From: charlie@example.net\n\
+                 To: alice@example.org, bob@example.net\n\
+                 Subject: Re: foo\n\
+                 Message-ID: <reply-{parent_rfc724_mid}>\n\
+                 In-Reply-To: <{parent_rfc724_mid}>\n\
+                 Date: Sun, 22 Mar 2020 22:38:57 +0000\n\
+                 \n\
+                 reply\n"
+            )
+            .as_bytes(),
+        )
+        .await?;
+        let reply = receive_imf(bob, raw.as_bytes(), false).await?.unwrap();
+        assert_ne!(reply.chat_id, group_msg.chat_id);
+        assert_ne!(reply.chat_id, mua_msg.chat_id);
+        let chat = Chat::load_from_db(bob, reply.chat_id).await?;
+        assert_eq!(chat.typ, Chattype::Single);
+        assert_eq!(get_chat_contacts(bob, chat.id).await?, [bob_charlie_id]);
+    }
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
