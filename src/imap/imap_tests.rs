@@ -300,7 +300,7 @@ async fn test_server_deletion_pre_and_post_msg() -> Result<()> {
 /// Unencrypted, undecryptable, and unsigned messages are ignored,
 /// and kept on the server even in single-device mode (`bcc_self=0`),
 /// so that the user can read them with a different MUA
-/// 
+///
 /// Trashing them would mean that a copy of the message that arrives later
 /// (e.g. because the message was moved between folders) is deleted on the server.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
