@@ -5,7 +5,9 @@ use base64::Engine as _;
 use qrcodegen::{QrCode, QrCodeEcc};
 
 use crate::blob::BlobObject;
-use crate::chat::{Chat, ChatId};
+use std::path::PathBuf;
+
+use crate::chat::{Chat, ChatId, get_chat_id_by_grpid};
 use crate::color::color_int_to_hex_string;
 use crate::config::Config;
 use crate::contact::{Contact, ContactId};
@@ -15,10 +17,10 @@ use crate::securejoin;
 use crate::stock_str::{self, backup_transfer_qr};
 
 /// Create a QR code from any input data.
-pub fn create_qr_svg(qrcode_content: &str) -> Result<String> {
+pub async fn create_qr_svg(context: &Context, qrcode_content: &str) -> Result<String> {
     let all_size = 512.0;
     let qr_code_size = 416.0;
-    let logo_size = 96.0;
+    let logo = get_logo(context, qrcode_content).await?;
 
     let qr = QrCode::encode_text(qrcode_content, QrCodeEcc::Medium)?;
     let mut svg = String::with_capacity(28000);
@@ -69,20 +71,74 @@ pub fn create_qr_svg(qrcode_content: &str) -> Result<String> {
                 d.attr("transform", format!("scale({scale})"))
             })
         })?;
-        w.elem("g", |d| {
-            d.attr(
-                "transform",
-                format!(
-                    "translate({},{}) scale(2)", // data in qr_overlay_delta.svg-part are 48 x 48, scaling by 2 results in desired logo_size of 96
-                    (all_size - logo_size) / 2.0,
-                    (all_size - logo_size) / 2.0
-                ),
-            )
-        })?
-        .build(|w| w.put_raw_escapable(include_str!("../assets/qr_overlay_delta.svg-part")))
+        draw_logo(w, all_size / 2.0, all_size / 2.0, "#ffffff", &logo)
     })?;
 
     Ok(svg)
+}
+
+/// Logo shown in the middle of a QR code.
+enum Logo {
+    /// Avatar image or, if there is none, a colored circle with a letter.
+    Avatar {
+        image: Option<Vec<u8>>,
+        color: String,
+        letter: char,
+    },
+    /// Monochrome icon, 20x20 SVG content.
+    Icon(&'static str),
+    None,
+}
+
+async fn get_logo(context: &Context, qrcode_content: &str) -> Result<Logo> {
+    let Ok(qr) = qr::check_qr(context, qrcode_content).await else {
+        return Ok(Logo::None);
+    };
+    if let Qr::AskVerifyGroup { grpid, .. }
+    | Qr::AskJoinBroadcast { grpid, .. }
+    | Qr::WithdrawVerifyGroup { grpid, .. }
+    | Qr::WithdrawJoinBroadcast { grpid, .. }
+    | Qr::ReviveVerifyGroup { grpid, .. }
+    | Qr::ReviveJoinBroadcast { grpid, .. } = &qr
+        && let Some((chat_id, _)) = get_chat_id_by_grpid(context, grpid).await?
+    {
+        let chat = Chat::load_from_db(context, chat_id).await?;
+        return Ok(Logo::Avatar {
+            image: read_avatar(context, chat.get_profile_image(context).await?).await?,
+            color: color_int_to_hex_string(chat.get_color(context).await?),
+            letter: chat.get_name().chars().next().unwrap_or('#'),
+        });
+    }
+    let logo = match qr {
+        Qr::AskVerifyContact { contact_id, .. }
+        | Qr::WithdrawVerifyContact { contact_id, .. }
+        | Qr::ReviveVerifyContact { contact_id, .. } => {
+            let contact = Contact::get_by_id(context, contact_id).await?;
+            let name = match contact_id {
+                ContactId::SELF => self_info(context).await?.1,
+                _ => contact.get_display_name().to_string(),
+            };
+            Logo::Avatar {
+                image: read_avatar(context, contact.get_profile_image(context).await?).await?,
+                color: color_int_to_hex_string(contact.get_color()),
+                letter: name.chars().next().unwrap_or('#'),
+            }
+        }
+        Qr::Proxy { .. } => Logo::Icon(include_str!("../assets/qr_icon_shield.svg-part")),
+        Qr::Backup2 { .. } => Logo::Icon(include_str!("../assets/qr_icon_multidevice.svg-part")),
+        _ => Logo::None,
+    };
+    Ok(logo)
+}
+
+async fn read_avatar(context: &Context, path: Option<PathBuf>) -> Result<Option<Vec<u8>>> {
+    match path {
+        Some(path) => {
+            let avatar_blob = BlobObject::from_path(context, &path)?;
+            Ok(Some(tokio::fs::read(avatar_blob.to_abs_path()).await?))
+        }
+        None => Ok(None),
+    }
 }
 
 /// Returns SVG of the QR code to join the group or set up a contact.
@@ -100,13 +156,7 @@ pub async fn get_securejoin_qr_svg(context: &Context, chat_id: Option<ChatId>) -
 async fn generate_join_group_qr_code(context: &Context, chat_id: ChatId) -> Result<String> {
     let chat = Chat::load_from_db(context, chat_id).await?;
 
-    let avatar = match chat.get_profile_image(context).await? {
-        Some(path) => {
-            let avatar_blob = BlobObject::from_path(context, &path)?;
-            Some(tokio::fs::read(avatar_blob.to_abs_path()).await?)
-        }
-        None => None,
-    };
+    let avatar = read_avatar(context, chat.get_profile_image(context).await?).await?;
 
     let qrcode_description = match chat.typ {
         crate::constants::Chattype::Group => {
@@ -158,13 +208,7 @@ pub async fn generate_backup_qr(context: &Context, qr: &Qr) -> Result<String> {
 async fn self_info(context: &Context) -> Result<(Option<Vec<u8>>, String, String, String)> {
     let contact = Contact::get_by_id(context, ContactId::SELF).await?;
 
-    let avatar = match contact.get_profile_image(context).await? {
-        Some(path) => {
-            let avatar_blob = BlobObject::from_path(context, &path)?;
-            Some(tokio::fs::read(avatar_blob.to_abs_path()).await?)
-        }
-        None => None,
-    };
+    let avatar = read_avatar(context, contact.get_profile_image(context).await?).await?;
 
     let displayname = match context.get_config(Config::Displayname).await? {
         Some(name) => name,
@@ -189,7 +233,6 @@ fn inner_generate_secure_join_qr_code(
     let qr_code_size = 400.0;
     let qr_translate_up = 40.0;
     let text_y_pos = ((height - qr_code_size) / 2.0) + qr_code_size;
-    let avatar_border_size = 9.0;
     let card_border_size = 2.0;
     let card_roundness = 40.0;
 
@@ -286,75 +329,17 @@ fn inner_generate_secure_join_qr_code(
             .build(|w| w.put_raw(line))?;
         }
         // contact avatar in middle of qrcode
-        const LOGO_SIZE: f32 = 94.4;
-        const HALF_LOGO_SIZE: f32 = LOGO_SIZE / 2.0;
-        let logo_position_in_qr = (qr_code_size / 2.0) - HALF_LOGO_SIZE;
-        let logo_position_x = ((width - qr_code_size) / 2.0) + logo_position_in_qr;
-        let logo_position_y =
-            ((height - qr_code_size) / 2.0) - qr_translate_up + logo_position_in_qr;
-
-        w.single("circle", |d| {
-            d.attr("cx", logo_position_x + HALF_LOGO_SIZE)?;
-            d.attr("cy", logo_position_y + HALF_LOGO_SIZE)?;
-            d.attr("r", HALF_LOGO_SIZE + avatar_border_size)?;
-            d.attr("style", "fill:#f2f2f2")
-        })?;
-
-        if let Some(img) = avatar {
-            w.elem("defs", tagger::no_attr())?.build(|w| {
-                w.elem("clipPath", |d| d.attr("id", "avatar-cut"))?
-                    .build(|w| {
-                        w.single("circle", |d| {
-                            d.attr("cx", logo_position_x + HALF_LOGO_SIZE)?;
-                            d.attr("cy", logo_position_y + HALF_LOGO_SIZE)?;
-                            d.attr("r", HALF_LOGO_SIZE)
-                        })
-                    })
-            })?;
-
-            w.single("image", |d| {
-                d.attr("x", logo_position_x)?;
-                d.attr("y", logo_position_y)?;
-                d.attr("width", HALF_LOGO_SIZE * 2.0)?;
-                d.attr("height", HALF_LOGO_SIZE * 2.0)?;
-                d.attr("preserveAspectRatio", "none")?;
-                d.attr("clip-path", "url(#avatar-cut)")?;
-                d.attr(
-                    "xlink:href", /* xlink:href is needed otherwise it won't even display in inkscape not to mention qt's QSvgHandler */
-                    format!(
-                        "data:image/jpeg;base64,{}",
-                        base64::engine::general_purpose::STANDARD.encode(img)
-                    ),
-                )
-            })?;
-        } else {
-            w.single("circle", |d| {
-                d.attr("cx", logo_position_x + HALF_LOGO_SIZE)?;
-                d.attr("cy", logo_position_y + HALF_LOGO_SIZE)?;
-                d.attr("r", HALF_LOGO_SIZE)?;
-                d.attr("style", format!("fill:{color}"))
-            })?;
-
-            let avatar_font_size = LOGO_SIZE * 0.65;
-            let font_offset = avatar_font_size * 0.1;
-            w.elem("text", |d| {
-                d.attr("y", logo_position_y + HALF_LOGO_SIZE + font_offset)?;
-                d.attr("x", logo_position_x + HALF_LOGO_SIZE)?;
-                d.attr("text-anchor", "middle")?;
-                d.attr("dominant-baseline", "central")?;
-                d.attr("alignment-baseline", "middle")?;
-                d.attr(
-                    "style",
-                    format!(
-                        "font-family:sans-serif;\
-                            font-weight:400;\
-                            font-size:{avatar_font_size}px;\
-                            fill:#ffffff;"
-                    ),
-                )
-            })?
-            .build(|w| w.put_raw(avatar_letter.to_uppercase()))?;
-        }
+        draw_logo(
+            w,
+            width / 2.0,
+            (height - qr_code_size) / 2.0 - qr_translate_up + qr_code_size / 2.0,
+            "#f2f2f2",
+            &Logo::Avatar {
+                image: avatar,
+                color: color.to_string(),
+                letter: avatar_letter,
+            },
+        )?;
 
         // Footer logo
         const FOOTER_HEIGHT: f32 = 35.0;
@@ -375,21 +360,154 @@ fn inner_generate_secure_join_qr_code(
     Ok(svg)
 }
 
+/// Draws `logo` centered at `cx`/`cy` on top of a circle of `background` color.
+fn draw_logo<T: std::fmt::Write>(
+    w: &mut tagger::ElemWriter<T>,
+    cx: f32,
+    cy: f32,
+    background: &str,
+    logo: &Logo,
+) -> std::fmt::Result {
+    const LOGO_SIZE: f32 = 94.4;
+    const HALF_LOGO_SIZE: f32 = LOGO_SIZE / 2.0;
+    const BORDER_SIZE: f32 = 9.0;
+
+    if let Logo::None = logo {
+        return Ok(());
+    }
+    w.single("circle", |d| {
+        d.attr("cx", cx)?;
+        d.attr("cy", cy)?;
+        d.attr("r", HALF_LOGO_SIZE + BORDER_SIZE)?;
+        d.attr("style", format!("fill:{background}"))
+    })?;
+
+    match logo {
+        Logo::Avatar {
+            image: Some(img), ..
+        } => {
+            w.elem("defs", tagger::no_attr())?.build(|w| {
+                w.elem("clipPath", |d| d.attr("id", "avatar-cut"))?
+                    .build(|w| {
+                        w.single("circle", |d| {
+                            d.attr("cx", cx)?;
+                            d.attr("cy", cy)?;
+                            d.attr("r", HALF_LOGO_SIZE)
+                        })
+                    })
+            })?;
+
+            w.single("image", |d| {
+                d.attr("x", cx - HALF_LOGO_SIZE)?;
+                d.attr("y", cy - HALF_LOGO_SIZE)?;
+                d.attr("width", LOGO_SIZE)?;
+                d.attr("height", LOGO_SIZE)?;
+                d.attr("preserveAspectRatio", "none")?;
+                d.attr("clip-path", "url(#avatar-cut)")?;
+                d.attr(
+                    "xlink:href", /* xlink:href is needed otherwise it won't even display in inkscape not to mention qt's QSvgHandler */
+                    format!(
+                        "data:image/jpeg;base64,{}",
+                        base64::engine::general_purpose::STANDARD.encode(img)
+                    ),
+                )
+            })
+        }
+        Logo::Avatar {
+            image: None,
+            color,
+            letter,
+        } => {
+            w.single("circle", |d| {
+                d.attr("cx", cx)?;
+                d.attr("cy", cy)?;
+                d.attr("r", HALF_LOGO_SIZE)?;
+                d.attr("style", format!("fill:{color}"))
+            })?;
+
+            let avatar_font_size = LOGO_SIZE * 0.65;
+            let font_offset = avatar_font_size * 0.1;
+            w.elem("text", |d| {
+                d.attr("y", cy + font_offset)?;
+                d.attr("x", cx)?;
+                d.attr("text-anchor", "middle")?;
+                d.attr("dominant-baseline", "central")?;
+                d.attr("alignment-baseline", "middle")?;
+                d.attr(
+                    "style",
+                    format!(
+                        "font-family:sans-serif;\
+                            font-weight:400;\
+                            font-size:{avatar_font_size}px;\
+                            fill:#ffffff;"
+                    ),
+                )
+            })?
+            .build(|w| w.put_raw(letter.to_uppercase()))
+        }
+        Logo::Icon(icon) => w
+            .elem("g", |d| {
+                d.attr(
+                    "transform",
+                    format!(
+                        "translate({},{}) scale({})", // icons are 20x20
+                        cx - HALF_LOGO_SIZE,
+                        cy - HALF_LOGO_SIZE,
+                        LOGO_SIZE / 20.0
+                    ),
+                )
+            })?
+            .build(|w| w.put_raw_escapable(icon)),
+        Logo::None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use testdir::testdir;
 
     use crate::imex::BackupProvider;
     use crate::qr::format_backup;
-    use crate::test_utils::TestContextManager;
+    use crate::test_utils::{TestContext, TestContextManager};
 
     use super::*;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_create_qr_svg() -> Result<()> {
-        let svg = create_qr_svg("this is a test QR code \" < > &")?;
+        let t = TestContext::new_alice().await;
+        let svg = create_qr_svg(&t, "this is a test QR code \" < > &").await?;
         assert!(svg.contains("<svg"));
         assert!(svg.contains("</svg>"));
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_create_qr_svg_logo() -> Result<()> {
+        let mut tcm = TestContextManager::new();
+        let t = &tcm.alice().await;
+
+        // Text: no logo
+        let svg = create_qr_svg(t, "hello").await?;
+        assert!(!svg.contains("<circle"));
+
+        // Proxy: shield
+        let svg = create_qr_svg(t, "socks5://127.0.0.1:9050").await?;
+        assert!(svg.contains(include_str!("../assets/qr_icon_shield.svg-part")));
+
+        // Add second device: multi-device icon
+        let provider = BackupProvider::prepare(t).await?;
+        let svg = create_qr_svg(t, &format_backup(&provider.qr())?).await?;
+        assert!(svg.contains(include_str!("../assets/qr_icon_multidevice.svg-part")));
+
+        // Contact and group invites: avatar letter
+        let qr = securejoin::get_securejoin_qr(t, None).await?;
+        let svg = create_qr_svg(t, &qr).await?;
+        assert!(svg.contains("A</text>"));
+
+        let chat_id = crate::chat::create_group(t, "Xyz").await?;
+        let qr = securejoin::get_securejoin_qr(t, Some(chat_id)).await?;
+        let svg = create_qr_svg(t, &qr).await?;
+        assert!(svg.contains("X</text>"));
         Ok(())
     }
 

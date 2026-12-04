@@ -2543,14 +2543,18 @@ pub unsafe extern "C" fn dc_get_locations(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_create_qr_svg(payload: *const libc::c_char) -> *mut libc::c_char {
-    if payload.is_null() {
+pub unsafe extern "C" fn dc_create_qr_svg(
+    context: *mut dc_context_t,
+    payload: *const libc::c_char,
+) -> *mut libc::c_char {
+    if context.is_null() || payload.is_null() {
         eprintln!("ignoring careless call to dc_create_qr_svg()");
         return "".strdup();
     }
+    let ctx = unsafe { &*context };
 
-    create_qr_svg(&to_string_lossy(payload))
-        .unwrap_or_else(|_| "".to_string())
+    block_on(create_qr_svg(ctx, &to_string_lossy(payload)))
+        .unwrap_or_log_default(ctx, "Failed to create QR code")
         .strdup()
 }
 
