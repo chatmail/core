@@ -529,7 +529,7 @@ pub(crate) async fn receive_imf_inner(
 
     if !mime_parser.was_encrypted() && mime_parser.get_header(HeaderDef::SecureJoin).is_none() {
         warn!(context, "Fetched unencrypted message, ignoring");
-        return trash().await;
+        return Ok(None);
     }
 
     let rfc724_mid_orig = &mime_parser
@@ -543,9 +543,9 @@ pub(crate) async fn receive_imf_inner(
     {
         warn!(
             context,
-            "Message {rfc724_mid_orig:?} is not intended for us (TRASH)."
+            "Message {rfc724_mid_orig:?} is not intended for us, ignoring."
         );
-        return trash().await;
+        return Ok(None);
     }
     info!(
         context,

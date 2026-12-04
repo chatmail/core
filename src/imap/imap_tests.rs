@@ -297,12 +297,15 @@ async fn test_server_deletion_pre_and_post_msg() -> Result<()> {
     Ok(())
 }
 
-/// Unencrypted, undecryptable, and unsigned messages are trashed,
-/// but kept on the server even in single-device mode (`bcc_self=0`),
-/// so that the user can read them with a different MUA.
+/// Unencrypted, undecryptable, and unsigned messages are ignored,
+/// and kept on the server even in single-device mode (`bcc_self=0`),
+/// so that the user can read them with a different MUA
+/// 
+/// Trashing them would mean that a copy of the message that arrives later
+/// (e.g. because the message was moved between folders) is deleted on the server.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_server_keeps_unusable_msgs() -> Result<()> {
-    async fn assert_trashed_but_not_deleted(
+    async fn assert_ignored(
         t: &TestContext,
         payload: &[u8],
         extra_warnings: &[&str],
@@ -312,8 +315,14 @@ async fn test_server_keeps_unusable_msgs() -> Result<()> {
             t.assert_warn(warning).await;
         }
         t.assert_warn("Fetched unencrypted message, ignoring").await;
-        assert_eq!(received.unwrap().chat_id.is_trash(), true);
+        assert!(received.is_none());
         assert_eq!(is_marked_for_deletion(t, &rfc724_mid).await?, [false]);
+
+        let headers = mailparse::parse_mail(payload)?.headers;
+        assert_eq!(
+            is_encrypted_copy_of_downloaded_msg(t, &headers, &rfc724_mid).await?,
+            false
+        );
         Ok(())
     }
 
@@ -332,12 +341,12 @@ async fn test_server_keeps_unusable_msgs() -> Result<()> {
         Date: Sun, 22 Mar 2020 22:37:57 +0000\r\n\
         \r\n\
         Hello from another email app\r\n";
-    assert_trashed_but_not_deleted(bob, unencrypted, &[]).await?;
+    assert_ignored(bob, unencrypted, &[]).await?;
 
     let undecryptable = alice
         .send_text(alice.create_chat_id(fiona).await, "for fiona")
         .await;
-    assert_trashed_but_not_deleted(
+    assert_ignored(
         bob,
         undecryptable.payload.as_bytes(),
         &["decryption failed: decrypt_the_ring: missing key"],
@@ -345,7 +354,7 @@ async fn test_server_keeps_unusable_msgs() -> Result<()> {
     .await?;
 
     let unsigned = include_bytes!("../../test-data/message/thunderbird_encrypted_unsigned.eml");
-    assert_trashed_but_not_deleted(alice, unsigned, &[]).await?;
+    assert_ignored(alice, unsigned, &[]).await?;
 
     Ok(())
 }

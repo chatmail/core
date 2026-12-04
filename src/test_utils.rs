@@ -856,6 +856,14 @@ ORDER BY id"
         assert_eq!(received.chat_id, ChatId::TRASH);
     }
 
+    /// Receives a message and asserts that it is ignored without even adding a trash entry.
+    pub async fn recv_msg_ignored(&self, msg: &SentMessage<'_>) {
+        let received = receive_imf(self, msg.payload().as_bytes(), false)
+            .await
+            .unwrap();
+        assert!(received.is_none());
+    }
+
     /// Receives a read receipt from `reader`, who received `msg`.
     pub async fn recv_mdn(&self, reader: &TestContext, msg: &Message) -> Result<()> {
         let queued_mdn = mimefactory::mdn(reader, msg.from_id, &msg.rfc724_mid, vec![]).await?;
