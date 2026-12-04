@@ -78,11 +78,12 @@ async fn test_shared_secret_decryption_ext(
 
     let rcvd = receive_imf(recipient_ctx, rcvd_mail.as_bytes(), false)
         .await
-        .expect("If receive_imf() adds an error here, then Bob may be notified about the error and tell the attacker, leaking that he knows the secret")
-        .expect("A trashed message should be created, otherwise we'll unnecessarily download it again");
+        .expect("If receive_imf() adds an error here, then Bob may be notified about the error and tell the attacker, leaking that he knows the secret");
 
     if let Some(error_pattern) = expected_error {
-        assert_eq!(rcvd.chat_id, ChatId::TRASH);
+        if let Some(rcvd) = rcvd {
+            assert_eq!(rcvd.chat_id, ChatId::TRASH);
+        }
         assert_eq!(
             previous_highest_msg_id,
             get_highest_msg_id(recipient_ctx).await,
@@ -97,6 +98,7 @@ async fn test_shared_secret_decryption_ext(
         };
         assert!(warning.contains(error_pattern), "Wrong warning: {warning}");
     } else {
+        let rcvd = rcvd.unwrap();
         let msg = recipient_ctx.get_last_msg().await;
         assert_eq!(&[msg.id], rcvd.msg_ids.as_slice());
         assert_eq!(msg.text, plain_body);

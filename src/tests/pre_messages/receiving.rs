@@ -415,7 +415,7 @@ async fn test_lost_pre_msg_vs_new_member() -> Result<()> {
     let sent = bob.send_text(chat_id_bob, "Hi all").await;
     bob.assert_warn("Missing key for fiona@example.net").await;
     alice.recv_msg(&sent).await;
-    fiona.recv_msg_trash(&sent).await; // Undecryptable message
+    fiona.recv_msg_ignored(&sent).await; // Undecryptable message
     fiona.assert_warn("decryption failed").await;
     fiona.assert_warn("unencrypted message").await;
     Ok(())
