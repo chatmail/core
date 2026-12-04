@@ -743,7 +743,10 @@ static DNS_PRELOAD: LazyLock<HashMap<&'static str, Vec<IpAddr>>> = LazyLock::new
         ),
         (
             "chatmail.uk",
-            vec![IpAddr::V4(Ipv4Addr::new(213, 165, 89, 146))],
+            vec![
+                IpAddr::V4(Ipv4Addr::new(77, 68, 103, 218)),
+                IpAddr::V6(Ipv6Addr::new(0x2a00, 0xda00, 0xf418, 0xec00, 0, 0, 0, 1)),
+            ],
         ),
         (
             "e2ee.wang",
@@ -753,7 +756,10 @@ static DNS_PRELOAD: LazyLock<HashMap<&'static str, Vec<IpAddr>>> = LazyLock::new
             "chat.privittytech.com",
             vec![IpAddr::V4(Ipv4Addr::new(35, 154, 144, 0))],
         ),
-        ("e2ee.im", vec![IpAddr::V4(Ipv4Addr::new(45, 137, 99, 156))]),
+        (
+            "e2ee.im",
+            vec![IpAddr::V4(Ipv4Addr::new(82, 153, 138, 138))],
+        ),
         (
             "chatmail.email",
             vec![IpAddr::V4(Ipv4Addr::new(57, 128, 220, 120))],
@@ -784,7 +790,7 @@ static DNS_PRELOAD: LazyLock<HashMap<&'static str, Vec<IpAddr>>> = LazyLock::new
         ),
         (
             "delta.thelab.uno",
-            vec![IpAddr::V4(Ipv4Addr::new(146, 59, 228, 39))],
+            vec![IpAddr::V4(Ipv4Addr::new(89, 144, 53, 146))],
         ),
         (
             "chat.vim.wtf",
@@ -800,7 +806,7 @@ static DNS_PRELOAD: LazyLock<HashMap<&'static str, Vec<IpAddr>>> = LazyLock::new
         ),
         (
             "delta.disobey.net",
-            vec![IpAddr::V4(Ipv4Addr::new(37, 74, 102, 44))],
+            vec![IpAddr::V4(Ipv4Addr::new(46, 144, 207, 178))],
         ),
     ])
 });
