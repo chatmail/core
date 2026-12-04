@@ -118,23 +118,6 @@ enum ChatAssignment {
     /// or a key-contact.
     MailingListOrBroadcast,
 
-    /// Assign the message to existing chat
-    /// with a known `chat_id`.
-    ExistingChat {
-        /// ID of existing chat
-        /// which the message should be assigned to.
-        chat_id: ChatId,
-
-        /// Whether existing chat is blocked.
-        /// This is loaded together with a chat ID
-        /// reduce the number of database calls.
-        ///
-        /// We may want to unblock the chat
-        /// after adding the message there
-        /// if the chat is currently blocked.
-        chat_id_blocked: Blocked,
-    },
-
     /// Single chat with a single contact.
     ///
     /// The chat may be encrypted or not,
@@ -179,7 +162,6 @@ async fn get_to_and_past_contact_ids(
     mime_parser: &MimeMessage,
     chat_assignment: &ChatAssignment,
     parent_message: &Option<Message>,
-    incoming_origin: Origin,
 ) -> Result<(Vec<Option<ContactId>>, Vec<Option<ContactId>>)> {
     // `None` means that the chat is encrypted,
     // but we were not able to convert the address
@@ -210,7 +192,6 @@ async fn get_to_and_past_contact_ids(
                 None
             }
         }
-        ChatAssignment::ExistingChat { chat_id, .. } => Some(*chat_id),
         ChatAssignment::MailingListOrBroadcast => None,
         ChatAssignment::SingleChat => {
             if !mime_parser.incoming {
@@ -277,46 +258,6 @@ async fn get_to_and_past_contact_ids(
         ChatAssignment::Trash => {
             to_ids = Vec::new();
             past_ids = Vec::new();
-        }
-        ChatAssignment::ExistingChat { chat_id, .. } => {
-            let chat = Chat::load_from_db(context, *chat_id).await?;
-            if chat.is_encrypted(context).await? {
-                to_ids = add_or_lookup_key_contacts(
-                    context,
-                    &mime_parser.recipients,
-                    &mime_parser.gossiped_keys,
-                    to_member_fingerprints,
-                    Origin::Hidden,
-                )
-                .await?;
-                past_ids = lookup_key_contacts_fallback_to_chat(
-                    context,
-                    &mime_parser.past_members,
-                    past_member_fingerprints,
-                    Some(*chat_id),
-                )
-                .await?;
-            } else {
-                to_ids = add_or_lookup_contacts_by_address_list(
-                    context,
-                    &mime_parser.recipients,
-                    if !mime_parser.incoming {
-                        Origin::OutgoingTo
-                    } else if incoming_origin.is_known() {
-                        Origin::IncomingTo
-                    } else {
-                        Origin::IncomingUnknownTo
-                    },
-                )
-                .await?;
-
-                past_ids = add_or_lookup_contacts_by_address_list(
-                    context,
-                    &mime_parser.past_members,
-                    Origin::Hidden,
-                )
-                .await?;
-            }
         }
         // Sometimes, messages are sent just to a single recipient
         // in a broadcast (e.g. securejoin messages).
@@ -531,7 +472,7 @@ pub(crate) async fn receive_imf_inner(
     // but uses display name of the user whose action generated the notification
     // as the display name.
     let fingerprint = mime_parser.signature.as_ref().map(|(fp, _)| fp);
-    let (from_id, _from_id_blocked, incoming_origin) = match from_field_to_contact_id(
+    let (from_id, _from_id_blocked, _incoming_origin) = match from_field_to_contact_id(
         context,
         &mime_parser.from,
         fingerprint,
@@ -567,16 +508,10 @@ pub(crate) async fn receive_imf_inner(
     )
     .await?;
 
-    let chat_assignment =
-        decide_chat_assignment(context, &mime_parser, &parent_message, rfc724_mid).await?;
-    let (to_ids, past_ids) = get_to_and_past_contact_ids(
-        context,
-        &mime_parser,
-        &chat_assignment,
-        &parent_message,
-        incoming_origin,
-    )
-    .await?;
+    let chat_assignment = decide_chat_assignment(context, &mime_parser, rfc724_mid).await?;
+    let (to_ids, past_ids) =
+        get_to_and_past_contact_ids(context, &mime_parser, &chat_assignment, &parent_message)
+            .await?;
 
     let received_msg;
     if let Some(_step) = get_secure_join_step(&mime_parser) {
@@ -1053,7 +988,6 @@ pub async fn from_field_to_contact_id(
 async fn decide_chat_assignment(
     context: &Context,
     mime_parser: &MimeMessage,
-    parent_message: &Option<Message>,
     rfc724_mid: &str,
 ) -> Result<ChatAssignment> {
     let mut should_trash = if !mime_parser.mdn_reports.is_empty() {
@@ -1184,16 +1118,6 @@ async fn decide_chat_assignment(
         ChatAssignment::GroupChat {
             grpid: grpid.to_string(),
         }
-    } else if let Some(parent) = &parent_message
-        && let Some((chat_id, chat_id_blocked)) =
-            lookup_chat_by_reply(context, mime_parser, parent).await?
-    {
-        // Try to assign to a chat based on In-Reply-To/References.
-        chat_assignment_log = "Reply w/o grpid.".to_string();
-        ChatAssignment::ExistingChat {
-            chat_id,
-            chat_id_blocked,
-        }
     } else {
         // Messages without group ID sent to multiple recipients, e.g. by a classical MUA,
         // are also assigned to the single chat.
@@ -1310,13 +1234,6 @@ async fn do_chat_assignment(
                     apply_mailinglist_changes(context, mime_parser, new_chat_id).await?;
                 }
             }
-            ChatAssignment::ExistingChat {
-                chat_id: new_chat_id,
-                chat_id_blocked: new_chat_id_blocked,
-            } => {
-                chat_id = Some(*new_chat_id);
-                chat_id_blocked = *new_chat_id_blocked;
-            }
             ChatAssignment::SingleChat => {}
         }
 
@@ -1402,13 +1319,6 @@ async fn do_chat_assignment(
                     chat_id_blocked = new_chat_id_blocked;
                     chat_created = true;
                 }
-            }
-            ChatAssignment::ExistingChat {
-                chat_id: new_chat_id,
-                chat_id_blocked: new_chat_id_blocked,
-            } => {
-                chat_id = Some(*new_chat_id);
-                chat_id_blocked = *new_chat_id_blocked;
             }
             ChatAssignment::MailingListOrBroadcast => {
                 // Check if the message belongs to a broadcast channel
@@ -2402,79 +2312,6 @@ async fn save_locations(
         context.emit_location_changed(Some(from_id)).await?;
     }
     Ok(())
-}
-
-async fn lookup_chat_by_reply(
-    context: &Context,
-    mime_parser: &MimeMessage,
-    parent: &Message,
-) -> Result<Option<(ChatId, Blocked)>> {
-    // If the message is encrypted and has group ID,
-    // lookup by reply should never be needed
-    // as we can directly assign the message to the chat
-    // by its group ID.
-    ensure_and_debug_assert!(
-        mime_parser.get_chat_group_id().is_none() || !mime_parser.was_encrypted(),
-        "Encrypted message has group ID {}",
-        mime_parser.get_chat_group_id().unwrap_or_default(),
-    );
-
-    // Try to assign message to the same chat as the parent message.
-    let Some(parent_chat_id) = ChatId::lookup_by_message(parent) else {
-        return Ok(None);
-    };
-
-    // If this was a private message just to self, it was probably a private reply.
-    // It should not go into the group then, but into the private chat.
-    if is_probably_private_reply(context, mime_parser, parent_chat_id).await? {
-        return Ok(None);
-    }
-
-    let parent_chat = Chat::load_from_db(context, parent_chat_id).await?;
-
-    // Do not assign unencrypted messages to encrypted chats.
-    if parent_chat.is_encrypted(context).await? && !mime_parser.was_encrypted() {
-        return Ok(None);
-    }
-
-    info!(
-        context,
-        "Assigning message to {parent_chat_id} as it's a reply to {}.", parent.rfc724_mid
-    );
-    Ok(Some((parent_chat.id, parent_chat.blocked)))
-}
-
-/// If this method returns true, the message shall be assigned to the single chat with the sender.
-/// If it returns false, it shall be assigned to the parent chat.
-async fn is_probably_private_reply(
-    context: &Context,
-    mime_parser: &MimeMessage,
-    parent_chat_id: ChatId,
-) -> Result<bool> {
-    // Message cannot be a private reply if it has an explicit Chat-Group-ID header.
-    if mime_parser.get_chat_group_id().is_some() {
-        return Ok(false);
-    }
-
-    // Usually we don't want to show private replies in the parent chat, but in the
-    // single chat with the sender.
-    //
-    // There is one exception: Classical MUA replies to two-member groups
-    // should be assigned to the group chat. We restrict this exception to classical emails, as chat-group-messages
-    // contain a Chat-Group-Id header and can be sorted into the correct chat this way.
-
-    if mime_parser.recipients.len() != 1 {
-        return Ok(false);
-    }
-
-    if !mime_parser.has_chat_version() {
-        let chat_contacts = chat::get_chat_contacts(context, parent_chat_id).await?;
-        if chat_contacts.len() == 2 && chat_contacts.contains(&ContactId::SELF) {
-            return Ok(false);
-        }
-    }
-
-    Ok(true)
 }
 
 /// This function tries to extract the group-id from the message and create a new group
