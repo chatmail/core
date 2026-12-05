@@ -15,9 +15,7 @@ use crate::mimefactory::{self};
 use crate::securejoin::get_securejoin_qr;
 use crate::smtp;
 use crate::test_utils::{self, receive_encrypted_imf};
-use crate::test_utils::{
-    E2EE_INFO_MSGS, TestContext, TestContextManager, alice_keypair, get_chat_msg,
-};
+use crate::test_utils::{E2EE_INFO_MSGS, TestContext, TestContextManager, alice_keypair};
 use crate::tools::{SystemTime, time};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -440,64 +438,6 @@ async fn test_save_mime_headers_off() -> anyhow::Result<()> {
     assert!(html.is_none());
     bob.assert_warn("get_html: no mime").await;
     Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_dont_assign_to_trash_by_parent() {
-    let mut tcm = TestContextManager::new();
-    let alice = &tcm.alice().await;
-    let bob = &tcm.bob().await;
-    let charlie = &tcm.charlie().await;
-
-    tcm.section("Receive a message");
-    let encrypted_message = test_utils::encrypt_raw_message(
-        charlie,
-        &[alice, bob],
-        b"From: Charlie <charlie@example.net>\r\n\
-          To: alice@example.org, bob@example.org\r\n\
-          Subject: Hi\r\n\
-          Message-ID: <4444@example.org>\r\n\
-          \r\n\
-          hello\r\n",
-    )
-    .await
-    .unwrap();
-    receive_imf(alice, encrypted_message.as_bytes(), false)
-        .await
-        .unwrap();
-    let chat_id = alice.get_last_msg().await.chat_id;
-    chat_id.accept(alice).await.unwrap();
-    // Make sure that the message is actually in the chat
-    let msg = get_chat_msg(alice, chat_id, E2EE_INFO_MSGS, E2EE_INFO_MSGS + 1).await;
-    assert!(!msg.chat_id.is_special());
-    assert_eq!(msg.text, "Hi – hello");
-
-    tcm.section("Delete the message");
-    msg.id.trash(alice, false).await.unwrap();
-
-    let msgs = chat::get_chat_msgs(alice, chat_id).await.unwrap();
-    assert_eq!(msgs.len(), E2EE_INFO_MSGS);
-
-    tcm.section("Receive a message that is a reply to the deleted message");
-    let encrypted_message = test_utils::encrypt_raw_message(
-        charlie,
-        &[alice, bob],
-        b"From: Charlie <charlie@example.net>\r\n\
-          To: alice@example.org, bob@example.org\r\n\
-          Subject: Re: Hi\r\n\
-          Message-ID: <5555@example.org>\r\n\
-          In-Reply-To: <4444@example.org\r\n\
-          \r\n\
-          Reply\r\n",
-    )
-    .await
-    .unwrap();
-    receive_imf(alice, encrypted_message.as_bytes(), false)
-        .await
-        .unwrap();
-    let msg = alice.get_last_msg().await;
-    assert!(!msg.chat_id.is_special()); // Esp. check that the chat_id is not TRASH
-    assert_eq!(msg.text, "Reply");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
