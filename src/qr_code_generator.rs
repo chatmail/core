@@ -211,13 +211,12 @@ fn draw_overlay<T: std::fmt::Write>(
             })?;
 
             let avatar_font_size = OVERLAY_SIZE * 0.65;
-            let font_offset = avatar_font_size * 0.1;
             w.elem("text", |d| {
-                d.attr("y", cy + font_offset)?;
+                // Baseline at half the cap height below the center, so the letter is centered.
+                // `dominant-baseline` would be simpler, but is not supported by all renderers.
+                d.attr("y", cy + avatar_font_size * 0.35)?;
                 d.attr("x", cx)?;
                 d.attr("text-anchor", "middle")?;
-                d.attr("dominant-baseline", "central")?;
-                d.attr("alignment-baseline", "middle")?;
                 d.attr(
                     "style",
                     format!(
@@ -228,7 +227,10 @@ fn draw_overlay<T: std::fmt::Write>(
                     ),
                 )
             })?
-            .build(|w| w.put_raw(letter.to_uppercase()))
+            // Not `put_raw()`, which adds a leading space; some renderers keep it and shift the letter.
+            .build(|w| {
+                std::fmt::Write::write_str(&mut w.writer_safe(), &letter.to_uppercase().to_string())
+            })
         }
         Overlay::Icon(icon) => w
             .elem("g", |d| {
