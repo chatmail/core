@@ -293,6 +293,10 @@ impl ChatId {
         param: Option<String>,
         timestamp: i64,
     ) -> Result<Self> {
+        ensure!(
+            !grpid.is_empty(),
+            "Can't create {chattype} without group ID"
+        );
         let grpname = sanitize_single_line(grpname);
         let timestamp = cmp::min(timestamp, time());
         let row_id =
@@ -3485,27 +3489,18 @@ pub async fn create_group(context: &Context, name: &str) -> Result<ChatId> {
     create_group_ext(context, Sync, create_id(), name).await
 }
 
-/// Creates an unencrypted group chat.
-pub async fn create_group_unencrypted(context: &Context, name: &str) -> Result<ChatId> {
-    create_group_ext(context, Sync, String::new(), name).await
-}
-
 /// Creates a group chat.
 ///
-/// * `sync` - Whether a multi-device synchronization message should be sent. Ignored for
-///   unencrypted chats currently.
-/// * `grpid` - Group ID. Iff nonempty, the chat is encrypted (with key-contacts).
+/// * `sync` - Whether a multi-device synchronization message should be sent.
+/// * `grpid` - ID that identifies this group. It is the same on all devices of all members.
 /// * `name` - Chat name.
-///
-/// NB: Unencrypted chats with similar names and the same members are merged on other devices, but
-/// usually users don't create such chats and look up the existing one instead, so chat split on the
-/// first device is acceptable.
 pub(crate) async fn create_group_ext(
     context: &Context,
     sync: sync::Sync,
     grpid: String,
     name: &str,
 ) -> Result<ChatId> {
+    ensure!(!grpid.is_empty(), "Can't create group without group ID");
     let mut chat_name = sanitize_single_line(name);
     if chat_name.is_empty() {
         // We can't just fail because the user would lose the work already done in the UI like
@@ -3538,24 +3533,17 @@ pub(crate) async fn create_group_ext(
     chatlist_events::emit_chatlist_changed(context);
     chatlist_events::emit_chatlist_item_changed(context, chat_id);
 
-    if !grpid.is_empty() {
-        // Add "Messages are end-to-end encrypted." message.
-        chat_id.add_e2ee_notice(context, timestamp).await?;
-    }
+    // Add "Messages are end-to-end encrypted." message.
+    chat_id.add_e2ee_notice(context, timestamp).await?;
 
     if !context.get_config_bool(Config::Bot).await?
         && !context.get_config_bool(Config::SkipStartMessages).await?
     {
-        let text = if !grpid.is_empty() {
-            // Add "Others will only see this group after you sent a first message." message.
-            stock_str::new_group_send_first_message(context)
-        } else {
-            // Add "Messages in this chat use classic email and are not encrypted." message.
-            stock_str::chat_unencrypted_explanation(context)
-        };
+        // Add "Others will only see this group after you sent a first message." message.
+        let text = stock_str::new_group_send_first_message(context);
         chat_id.add_start_info_message(context, &text).await?;
     }
-    if let (true, true) = (sync.into(), !grpid.is_empty()) {
+    if sync.into() {
         let id = SyncId::Grpid(grpid);
         let action = SyncAction::CreateGroupEncrypted(chat_name);
         self::sync(context, id, action).await.log_err(context).ok();
@@ -4747,6 +4735,7 @@ pub(crate) async fn get_chat_id_by_grpid(
     context: &Context,
     grpid: &str,
 ) -> Result<Option<(ChatId, Blocked)>> {
+    ensure!(!grpid.is_empty(), "Can't lookup empty group ID");
     context
         .sql
         .query_row_optional(

@@ -1059,19 +1059,6 @@ impl CommandApi {
         chat::create_group(&ctx, &name).await.map(|id| id.to_u32())
     }
 
-    /// Create a new unencrypted group chat.
-    ///
-    /// Same as [`Self::create_group_chat`], but the chat is unencrypted and can only have
-    /// address-contacts. NB: Chats with similar names and the same members are merged on other
-    /// devices, but usually users don't create such chats and look up the existing one instead, so
-    /// chat split on the first device is acceptable.
-    async fn create_group_chat_unencrypted(&self, account_id: u32, name: String) -> Result<u32> {
-        let ctx = self.get_context(account_id).await?;
-        chat::create_group_unencrypted(&ctx, &name)
-            .await
-            .map(|id| id.to_u32())
-    }
-
     /// Deprecated 2025-07 in favor of create_broadcast().
     async fn create_broadcast_list(&self, account_id: u32) -> Result<u32> {
         self.create_broadcast(account_id, "Channel".to_string())
