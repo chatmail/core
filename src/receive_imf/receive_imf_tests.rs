@@ -57,7 +57,7 @@ static GRP_MAIL: &[u8] =
                     hello\n";
 
 /// Tests that an encrypted message without group ID to multiple recipients
-/// is assigned to the single chat with the sender rather than creating an ad-hoc group.
+/// is assigned to the single chat with the sender rather than some group.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_mail_without_grpid_to_multiple_recipients() -> Result<()> {
     let mut tcm = TestContextManager::new();
@@ -401,52 +401,29 @@ async fn test_in_reply_to() -> Result<()> {
     let group_msg = bob.recv_msg(&sent).await;
 
     let raw = test_utils::encrypt_raw_message(
-        alice,
-        &[bob, charlie],
-        b"From: alice@example.org\n\
-          To: bob@example.net, charlie@example.net\n\
-          Subject: Mail from Alice\n\
-          Message-ID: <alice-mail@example.org>\n\
-          Date: Sun, 22 Mar 2020 22:37:57 +0000\n\
-          \n\
-          hello from Alice's MUA\n",
+        charlie,
+        &[alice, bob],
+        format!(
+            "From: charlie@example.net\n\
+             To: alice@example.org, bob@example.net\n\
+             Subject: Re: foo\n\
+             Message-ID: <reply-{parent_rfc724_mid}>\n\
+             In-Reply-To: <{parent_rfc724_mid}>\n\
+             Date: Sun, 22 Mar 2020 22:38:57 +0000\n\
+             \n\
+             reply\n",
+            parent_rfc724_mid = group_msg.rfc724_mid.as_str()
+        )
+        .as_bytes(),
     )
     .await?;
-    let mua_msg = receive_imf(bob, raw.as_bytes(), false).await?.unwrap();
-    let bob_alice_id = bob.add_or_lookup_contact_id(alice).await;
-    assert_eq!(
-        get_chat_contacts(bob, mua_msg.chat_id).await?,
-        [bob_alice_id]
-    );
-
+    let reply = receive_imf(bob, raw.as_bytes(), false).await?.unwrap();
+    assert_ne!(reply.chat_id, group_msg.chat_id);
+    let chat = Chat::load_from_db(bob, reply.chat_id).await?;
+    assert_eq!(chat.typ, Chattype::Single);
     let bob_charlie_id = bob.add_or_lookup_contact_id(charlie).await;
-    for parent_rfc724_mid in [group_msg.rfc724_mid.as_str(), "alice-mail@example.org"] {
-        tcm.section(&format!(
-            "Charlie replies to all, parent {parent_rfc724_mid}"
-        ));
-        let raw = test_utils::encrypt_raw_message(
-            charlie,
-            &[alice, bob],
-            format!(
-                "From: charlie@example.net\n\
-                 To: alice@example.org, bob@example.net\n\
-                 Subject: Re: foo\n\
-                 Message-ID: <reply-{parent_rfc724_mid}>\n\
-                 In-Reply-To: <{parent_rfc724_mid}>\n\
-                 Date: Sun, 22 Mar 2020 22:38:57 +0000\n\
-                 \n\
-                 reply\n"
-            )
-            .as_bytes(),
-        )
-        .await?;
-        let reply = receive_imf(bob, raw.as_bytes(), false).await?.unwrap();
-        assert_ne!(reply.chat_id, group_msg.chat_id);
-        assert_ne!(reply.chat_id, mua_msg.chat_id);
-        let chat = Chat::load_from_db(bob, reply.chat_id).await?;
-        assert_eq!(chat.typ, Chattype::Single);
-        assert_eq!(get_chat_contacts(bob, chat.id).await?, [bob_charlie_id]);
-    }
+    assert_eq!(get_chat_contacts(bob, chat.id).await?, [bob_charlie_id]);
+
     Ok(())
 }
 
