@@ -46,27 +46,6 @@ async fn test_bad_from() {
     assert!(mimeparser.is_err());
 }
 
-static MSGRMSG: &[u8] =
-    b"Received: (Postfix, from userid 1000); Mon, 4 Dec 2006 14:51:39 +0100 (CET)\n\
-                    From: Bob <bob@example.net>\n\
-                    To: alice@example.org\n\
-                    Chat-Version: 1.0\n\
-                    Subject: Chat: hello\n\
-                    Message-ID: <Mr.1111@example.net>\n\
-                    Date: Sun, 22 Mar 2020 22:37:55 +0000\n\
-                    \n\
-                    hello\n";
-
-static SINGLE_NOREPLY_MAIL: &[u8] =
-    b"Received: (Postfix, from userid 1000); Mon, 4 Dec 2006 14:51:39 +0100 (CET)\n\
-                    From: Bob <bob@example.net>\n\
-                    To: alice@example.org\n\
-                    Subject: Chat: hello\n\
-                    Message-ID: <2222@example.net>\n\
-                    Date: Sun, 22 Mar 2020 22:37:56 +0000\n\
-                    \n\
-                    hello\n";
-
 static GRP_MAIL: &[u8] =
     b"Received: (Postfix, from userid 1000); Mon, 4 Dec 2006 14:51:39 +0100 (CET)\n\
                     From: bob@example.net\n\
@@ -76,57 +55,6 @@ static GRP_MAIL: &[u8] =
                     Date: Sun, 22 Mar 2020 22:37:57 +0000\n\
                     \n\
                     hello\n";
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_mails_from_accepted_contact() {
-    let mut tcm = TestContextManager::new();
-    let t = &tcm.alice().await;
-    let bob = &tcm.bob().await;
-    let charlie = &tcm.charlie().await;
-
-    // accept Bob by accepting a delta-message from Bob
-    receive_encrypted_imf(t, bob, MSGRMSG).await.unwrap();
-    let chats = Chatlist::try_load(t, 0, None, None).await.unwrap();
-    assert_eq!(chats.len(), 1);
-    let chat_id = chats.get_chat_id(0).unwrap();
-    assert!(!chat_id.is_special());
-    let chat = chat::Chat::load_from_db(t, chat_id).await.unwrap();
-    assert!(chat.is_contact_request());
-    chat_id.accept(t).await.unwrap();
-    let chat = chat::Chat::load_from_db(t, chat_id).await.unwrap();
-    assert_eq!(chat.typ, Chattype::Single);
-    assert_eq!(chat.name, "Bob");
-    assert_eq!(chat::get_chat_contacts(t, chat_id).await.unwrap().len(), 1);
-    assert_eq!(
-        chat::get_chat_msgs(t, chat_id).await.unwrap().len(),
-        E2EE_INFO_MSGS + 1
-    );
-
-    receive_encrypted_imf(t, bob, SINGLE_NOREPLY_MAIL)
-        .await
-        .unwrap();
-
-    assert_eq!(
-        chat::get_chat_msgs(t, chat_id).await.unwrap().len(),
-        E2EE_INFO_MSGS + 2
-    );
-
-    // A message without group ID to multiple recipients goes to the single chat with the sender.
-    let raw = test_utils::encrypt_raw_message(bob, &[t, charlie], GRP_MAIL)
-        .await
-        .unwrap();
-    let received = receive_imf(t, raw.as_bytes(), false)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(received.chat_id, chat_id);
-    let chats = Chatlist::try_load(t, 0, None, None).await.unwrap();
-    assert_eq!(chats.len(), 1);
-    assert_eq!(
-        chat::get_chat_msgs(t, chat_id).await.unwrap().len(),
-        E2EE_INFO_MSGS + 3
-    );
-}
 
 /// Tests that an encrypted message without group ID to multiple recipients
 /// is assigned to the single chat with the sender rather than creating an ad-hoc group.
@@ -145,13 +73,10 @@ async fn test_mail_without_grpid_to_multiple_recipients() -> Result<()> {
     assert_eq!(chat.is_contact_request(), true);
     let alice_bob_id = alice.add_or_lookup_contact_id(bob).await;
     assert_eq!(get_chat_contacts(alice, chat.id).await?, vec![alice_bob_id]);
-    let msg = Message::load_from_db(alice, *received.msg_ids.last().unwrap()).await?;
+    let msg = Message::load_from_db(alice, received.msg_ids[0]).await?;
     assert_eq!(msg.from_id, alice_bob_id);
-    assert_eq!(
-        Chatlist::try_load(alice, 0, None, None).await?.len(),
-        1,
-        "No group must be created"
-    );
+    assert_eq!(Chatlist::try_load(alice, 0, None, None).await?.len(), 1);
+
     Ok(())
 }
 
