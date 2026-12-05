@@ -20,8 +20,9 @@ use crate::summary::assert_summary_texts;
 use crate::test_utils::SentMessage;
 use crate::test_utils::TestContext;
 use crate::test_utils::TestContextManager;
+use crate::test_utils::send_large_file_message;
 use crate::tests::pre_messages::util::{
-    big_webxdc_app, send_large_file_message, send_large_image_message, send_large_webxdc_message,
+    big_webxdc_app, send_large_image_message, send_large_webxdc_message,
 };
 use crate::webxdc::StatusUpdateSerial;
 
@@ -414,7 +415,7 @@ async fn test_lost_pre_msg_vs_new_member() -> Result<()> {
     let sent = bob.send_text(chat_id_bob, "Hi all").await;
     bob.assert_warn("Missing key for fiona@example.net").await;
     alice.recv_msg(&sent).await;
-    fiona.recv_msg_trash(&sent).await; // Undecryptable message
+    fiona.recv_msg_ignored(&sent).await; // Undecryptable message
     fiona.assert_warn("decryption failed").await;
     fiona.assert_warn("unencrypted message").await;
     Ok(())
