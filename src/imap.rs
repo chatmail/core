@@ -315,7 +315,6 @@ impl Imap {
         info!(context, "Connecting to IMAP server.");
         self.connectivity.set_connecting(context);
 
-        self.conn_last_try = tools::Time::now();
         const BACKOFF_MIN_MS: u64 = 2000;
         const BACKOFF_MAX_MS: u64 = 80_000;
         self.conn_backoff_ms = min(self.conn_backoff_ms, BACKOFF_MAX_MS / 2);
@@ -327,6 +326,7 @@ impl Imap {
         let login_params = prioritize_server_login_params(&context.sql, &self.lp, "imap").await?;
         if login_params.is_empty() {
             // Count one connection attempt so we don't busy loop.
+            self.conn_last_try = tools::Time::now();
             self.ratelimit.send();
         }
 
@@ -419,6 +419,7 @@ impl Imap {
                         "IMAP-LOGIN as {}",
                         lp.user
                     )));
+                    self.conn_last_try = tools::Time::now();
                     self.connectivity.set_preparing(context);
                     info!(context, "Successfully logged into IMAP server.");
                     return Ok(session);
@@ -431,6 +432,9 @@ impl Imap {
             }
         }
 
+        // Record the failure timestamp after all connection attempts finish, so slow
+        // timeouts do not eat into the backoff interval and cause immediate retries.
+        self.conn_last_try = tools::Time::now();
         Err(first_login_error
             .or(first_connection_error)
             .unwrap_or_else(|| format_err!("No IMAP connection candidates provided")))
