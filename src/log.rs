@@ -14,7 +14,7 @@ macro_rules! info {
         info!($ctx, $msg,)
     };
     ($ctx:expr, $msg:expr, $($args:expr),* $(,)?) => {
-        $ctx.log_info(file!(), line!(), format!($msg, $($args),*))
+        $ctx.log_info_args(file!(), line!(), format_args!($msg, $($args),*))
     };
 }
 
@@ -26,7 +26,7 @@ mod warn_macro_mod {
             warn_macro!($ctx, $msg,)
         };
         ($ctx:expr, $msg:expr, $($args:expr),* $(,)?) => {
-            $ctx.log_warn(file!(), line!(), format!($msg, $($args),*))
+            $ctx.log_warn_args(file!(), line!(), format_args!($msg, $($args),*))
         };
     }
 
@@ -45,12 +45,18 @@ macro_rules! error {
 }
 
 impl Context {
-    pub(crate) fn log_info(&self, file: &str, line: u32, msg: String) {
-        self.emit_event(EventType::Info(format!("{file}:{line}: {msg}")));
+    pub(crate) fn log_info_args(&self, file: &str, line: u32, args: std::fmt::Arguments<'_>) {
+        if !self.events.has_receivers() {
+            return;
+        }
+        self.emit_event(EventType::Info(format!("{file}:{line}: {args}")));
     }
 
-    pub(crate) fn log_warn(&self, file: &str, line: u32, msg: String) {
-        self.emit_event(EventType::Warning(format!("{file}:{line}: {msg}")));
+    pub(crate) fn log_warn_args(&self, file: &str, line: u32, args: std::fmt::Arguments<'_>) {
+        if !self.events.has_receivers() {
+            return;
+        }
+        self.emit_event(EventType::Warning(format!("{file}:{line}: {args}")));
     }
 
     pub(crate) fn log_error(&self, msg: String) {

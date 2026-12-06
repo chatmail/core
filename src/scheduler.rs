@@ -78,6 +78,7 @@ impl SchedulerState {
         match Scheduler::start(context).await {
             Ok(scheduler) => {
                 *inner = InnerSchedulerState::Started(scheduler);
+                context.connectivity_notify.notify_waiters();
                 context.emit_event(EventType::ConnectivityChanged);
             }
             Err(err) => error!(context, "Failed to start IO: {:#}", err),
@@ -117,6 +118,7 @@ impl SchedulerState {
         context.new_msgs_notify.notify_one();
 
         let prev_state = std::mem::replace(inner, new_state);
+        context.connectivity_notify.notify_waiters();
         context.emit_event(EventType::ConnectivityChanged);
         match prev_state {
             InnerSchedulerState::Started(scheduler) => scheduler.stop(context).await,
@@ -563,6 +565,7 @@ async fn fetch_idle(ctx: &Context, connection: &mut Imap, mut session: Session) 
             "Transport {transport_id}: IMAP session does not support IDLE, going to fake idle."
         );
         connection.fake_idle(ctx, &watch_folder).await?;
+        session.new_mail = true;
         return Ok(session);
     }
 
@@ -578,6 +581,7 @@ async fn fetch_idle(ctx: &Context, connection: &mut Imap, mut session: Session) 
             "Transport {transport_id}: IMAP IDLE is disabled, going to fake idle."
         );
         connection.fake_idle(ctx, &watch_folder).await?;
+        session.new_mail = true;
         return Ok(session);
     }
 

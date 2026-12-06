@@ -769,6 +769,7 @@ impl Sql {
         .with_context(|| format!("execute_migration failed for version {version}"))?;
 
         self.config_cache.write().await.clear();
+        self.invalidate_all_caches();
 
         Ok(())
     }
@@ -2708,6 +2709,31 @@ CREATE TABLE smtp_failure (
         sql.execute_migration(
             "CREATE INDEX IF NOT EXISTS imap_pending_deletions
              ON imap(transport_id, folder) WHERE target != folder",
+            migration_version,
+        )
+        .await?;
+    }
+
+    inc_and_check(&mut migration_version, 171)?;
+    if dbversion < migration_version {
+        // Covering index for chat message lists, last-message queries, and parent lookup;
+        // partial index for ephemeral timer activation; index for auth token decryption;
+        // drop redundant/duplicate indexes that waste write CPU/IO and mislead the query planner.
+        sql.execute_migration(
+            "CREATE INDEX IF NOT EXISTS msgs_chat_hidden_ts
+                 ON msgs (chat_id, hidden, timestamp, id, state);
+             CREATE INDEX IF NOT EXISTS msgs_ephemeral_timer
+                 ON msgs (chat_id) WHERE ephemeral_timer > 0;
+             CREATE INDEX IF NOT EXISTS tokens_namespc_id
+                 ON tokens (namespc, id DESC);
+             DROP INDEX IF EXISTS msgs_index4;
+             DROP INDEX IF EXISTS public_key_index;
+             DROP INDEX IF EXISTS gossip_timestamp_index;
+             DROP INDEX IF EXISTS imap_folder;
+             DROP INDEX IF EXISTS imap_sync_index;
+             DROP INDEX IF EXISTS chats_contacts_index1;
+             DROP INDEX IF EXISTS reactions_index1;
+             DROP INDEX IF EXISTS config_index1;",
             migration_version,
         )
         .await?;

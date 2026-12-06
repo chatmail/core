@@ -10,6 +10,9 @@ use crate::tools::IsNoneOrEmpty;
 /// but for non-delta-compatibility, that seems to be better.
 /// (to be only compatible with delta, only "[\r\n|\n]-- {0,2}[\r\n|\n]" needs to be replaced)
 pub fn escape_message_footer_marks(text: &str) -> String {
+    if !text.contains("-- ") {
+        return text.to_string();
+    }
     if let Some(text) = text.strip_prefix("-- ") {
         "-\u{200B}- ".to_string() + &text.replace("\n-- ", "\n-\u{200B}- ")
     } else {
@@ -27,6 +30,9 @@ pub fn escape_message_footer_marks(text: &str) -> String {
 /// For backward compatibility, un-escaping as opposed to escaping
 /// doesn't require the final space to be present.
 pub fn unescape_message_footer_marks(text: &str) -> String {
+    if !text.contains('\u{200B}') {
+        return text.to_string();
+    }
     if let Some(text) = text.strip_prefix("-\u{200B}-") {
         "--".to_string() + &text.replace("\n-\u{200B}-", "\n--")
     } else {
@@ -282,7 +288,8 @@ fn remove_top_quote<'a>(
 
 #[expect(clippy::arithmetic_side_effects)]
 fn render_message(lines: &[&str], is_cut_at_end: bool) -> String {
-    let mut ret = String::new();
+    let est_len: usize = lines.iter().map(|l| l.len() + 1).sum();
+    let mut ret = String::with_capacity(est_len);
     /* we write empty lines only in case and non-empty line follows */
     let mut pending_linebreaks = 0;
     for line in lines {
@@ -306,7 +313,11 @@ fn render_message(lines: &[&str], is_cut_at_end: bool) -> String {
     if is_cut_at_end && !ret.is_empty() {
         ret += " [...]";
     }
-    unescape_message_footer_marks(&ret)
+    if ret.contains('\u{200B}') {
+        unescape_message_footer_marks(&ret)
+    } else {
+        ret
+    }
 }
 
 /// Returns true if the line contains only whitespace.

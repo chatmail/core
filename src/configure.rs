@@ -69,7 +69,8 @@ fn emit_progress(ctx: &Context, progress: u16) {
 impl Context {
     /// Checks if the context is already configured.
     pub async fn is_configured(&self) -> Result<bool> {
-        self.sql.exists("SELECT COUNT(*) FROM transports", ()).await
+        let cached = self.cached_transports().await?;
+        Ok(!cached.addrs_newest_first.is_empty())
     }
 
     /// Configures this account with the currently provided parameters.
@@ -298,6 +299,7 @@ impl Context {
                 Ok(transport_id)
             })
             .await?;
+        self.sql.invalidate_transports();
         send_sync_transports(self).await?;
         purge_transport_caches(self, removed_transport_id).await;
         // Restarting all IO also stops the removed transport's IMAP loop.

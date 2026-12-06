@@ -1,7 +1,10 @@
 //! Cryptographic key module.
 
+use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 use std::io::Cursor;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use base64::Engine as _;
@@ -33,6 +36,206 @@ fn key_armor_options() -> pgp::composed::ArmorOptions<'static> {
         // It is enabled by default as of version 0.21.1 of rPGP.
         include_checksum: false,
     }
+}
+
+/// Decodes a base64-encoded OpenPGP key, stripping ASCII/Unicode whitespace.
+pub(crate) fn decode_base64_key(data: &str) -> Result<Vec<u8>> {
+    if !data.bytes().any(|b| b.is_ascii_whitespace()) && data.is_ascii() {
+        Ok(base64::engine::general_purpose::STANDARD.decode(data.as_bytes())?)
+    } else {
+        let mut cleaned = Vec::with_capacity(data.len());
+        for c in data.chars() {
+            if !c.is_whitespace() {
+                let mut buf = [0u8; 4];
+                cleaned.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+        Ok(base64::engine::general_purpose::STANDARD.decode(&cleaned)?)
+    }
+}
+
+/// Cached verified OpenPGP public key entry for a peer fingerprint.
+#[derive(Debug, Clone)]
+pub(crate) struct CachedPublicKey {
+    /// BLAKE3 hash of the normalized OpenPGP bytes currently stored in `public_keys`.
+    pub(crate) stored_bytes_hash: [u8; 32],
+    /// Parsed and cryptographically verified public key.
+    pub(crate) key: Arc<SignedPublicKey>,
+    /// Pre-extracted relay addresses from the verified direct key signature.
+    pub(crate) relays: Option<Vec<String>>,
+}
+
+/// Bounded in-memory cache of verified peer public keys, version-tagged against `Sql::public_keys_version`.
+#[derive(Debug, Default)]
+pub(crate) struct PublicKeyCache {
+    version: u64,
+    by_fingerprint: HashMap<String, CachedPublicKey>,
+    /// Maps BLAKE3(raw_incoming_key_bytes) -> (fingerprint, expected_stored_bytes_hash).
+    /// A hit is valid iff `by_fingerprint[fp].stored_bytes_hash == expected_stored_bytes_hash`,
+    /// guaranteeing tie-breaking and key updates remain 100% faithful.
+    verified_raw_to_fp: HashMap<[u8; 32], (String, [u8; 32])>,
+}
+
+impl PublicKeyCache {
+    const MAX_FINGERPRINTS: usize = 512;
+    const MAX_RAW_HASHES: usize = 1024;
+
+    fn sync_version(&mut self, version: u64) {
+        if self.version != version {
+            self.by_fingerprint.clear();
+            self.verified_raw_to_fp.clear();
+            self.version = version;
+        }
+    }
+
+    pub(crate) fn get_by_fingerprint(
+        &mut self,
+        version: u64,
+        fingerprint: &str,
+    ) -> Option<CachedPublicKey> {
+        self.sync_version(version);
+        self.by_fingerprint.get(fingerprint).cloned()
+    }
+
+    /// Returns `(fingerprint, Arc<SignedPublicKey>)` if `raw_hash` was already verified and
+    /// its merged result equals the key currently stored in `public_keys`.
+    pub(crate) fn get_verified_raw(
+        &mut self,
+        version: u64,
+        raw_hash: &[u8; 32],
+    ) -> Option<(String, Arc<SignedPublicKey>)> {
+        self.sync_version(version);
+        let (fp, expected_stored_hash) = self.verified_raw_to_fp.get(raw_hash)?;
+        let cached = self.by_fingerprint.get(fp)?;
+        if cached.stored_bytes_hash == *expected_stored_hash {
+            Some((fp.clone(), Arc::clone(&cached.key)))
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn insert_stored(
+        &mut self,
+        version: u64,
+        fingerprint: String,
+        stored_bytes_hash: [u8; 32],
+        raw_incoming_hash: Option<[u8; 32]>,
+        key: Arc<SignedPublicKey>,
+        relays: Option<Vec<String>>,
+    ) {
+        self.sync_version(version);
+        if self.by_fingerprint.len() >= Self::MAX_FINGERPRINTS
+            && !self.by_fingerprint.contains_key(&fingerprint)
+        {
+            self.by_fingerprint.clear();
+            self.verified_raw_to_fp.clear();
+        }
+        if self.verified_raw_to_fp.len() >= Self::MAX_RAW_HASHES {
+            self.verified_raw_to_fp.clear();
+        }
+        self.verified_raw_to_fp
+            .insert(stored_bytes_hash, (fingerprint.clone(), stored_bytes_hash));
+        if let Some(raw_hash) = raw_incoming_hash {
+            self.verified_raw_to_fp
+                .insert(raw_hash, (fingerprint.clone(), stored_bytes_hash));
+        }
+        self.by_fingerprint.insert(
+            fingerprint,
+            CachedPublicKey {
+                stored_bytes_hash,
+                key,
+                relays,
+            },
+        );
+    }
+
+    pub(crate) fn record_raw_alias(
+        &mut self,
+        version: u64,
+        raw_hash: [u8; 32],
+        fingerprint: String,
+        stored_bytes_hash: [u8; 32],
+    ) {
+        self.sync_version(version);
+        if self.verified_raw_to_fp.len() >= Self::MAX_RAW_HASHES {
+            self.verified_raw_to_fp.clear();
+        }
+        self.verified_raw_to_fp
+            .insert(raw_hash, (fingerprint, stored_bytes_hash));
+    }
+}
+
+/// Cached secret keyring (default key first), version-tagged against `Sql::keypairs_version`.
+#[derive(Debug, Default)]
+pub(crate) struct SelfSecretKeyringCache {
+    version: u64,
+    keys: Option<Arc<Vec<SignedSecretKey>>>,
+}
+
+impl SelfSecretKeyringCache {
+    pub(crate) fn get(&self, version: u64) -> Option<Arc<Vec<SignedSecretKey>>> {
+        if self.version == version {
+            self.keys.clone()
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn set(&mut self, version: u64, keys: Arc<Vec<SignedSecretKey>>) {
+        self.version = version;
+        self.keys = Some(keys);
+    }
+}
+
+/// Loads a peer's public key and pre-extracted relay addresses from cache or `public_keys` table.
+pub(crate) async fn load_public_key_cached(
+    context: &Context,
+    fingerprint: &str,
+) -> Result<Option<CachedPublicKey>> {
+    let version = context.sql.public_keys_version.load(Ordering::Acquire);
+    if let Some(cached) = context
+        .public_key_cache
+        .write()
+        .get_by_fingerprint(version, fingerprint)
+    {
+        return Ok(Some(cached));
+    }
+
+    let Some(public_key_bytes) = context
+        .sql
+        .query_row_optional(
+            "SELECT public_key
+             FROM public_keys
+             WHERE fingerprint=?",
+            (fingerprint,),
+            |row| {
+                let bytes: Vec<u8> = row.get(0)?;
+                Ok(bytes)
+            },
+        )
+        .await?
+    else {
+        return Ok(None);
+    };
+
+    let stored_bytes_hash = *blake3::hash(&public_key_bytes).as_bytes();
+    let public_key = Arc::new(SignedPublicKey::from_slice(&public_key_bytes)?);
+    let relays = crate::pgp::addresses_from_verified_public_key(&public_key);
+    if context.sql.public_keys_version.load(Ordering::Acquire) == version {
+        context.public_key_cache.write().insert_stored(
+            version,
+            fingerprint.to_string(),
+            stored_bytes_hash,
+            None,
+            Arc::clone(&public_key),
+            relays.clone(),
+        );
+    }
+    Ok(Some(CachedPublicKey {
+        stored_bytes_hash,
+        key: public_key,
+        relays,
+    }))
 }
 
 /// Convenience trait for working with keys.
@@ -80,9 +283,7 @@ pub trait DcKey: Serialize + Deserializable + Clone {
 
     /// Create a key from a base64 string.
     fn from_base64(data: &str) -> Result<Self> {
-        // strip newlines and other whitespace
-        let cleaned: String = data.split_whitespace().collect();
-        let bytes = base64::engine::general_purpose::STANDARD.decode(cleaned.as_bytes())?;
+        let bytes = decode_base64_key(data)?;
         Self::from_slice(&bytes)
     }
 
@@ -388,30 +589,23 @@ pub(crate) async fn self_fingerprint_opt(context: &Context) -> Result<Option<&st
 }
 
 pub(crate) async fn load_self_secret_key(context: &Context) -> Result<SignedSecretKey> {
-    let private_key = context
-        .sql
-        .query_row_optional(
-            "SELECT private_key
-             FROM keypairs
-             WHERE id=(SELECT value FROM config WHERE keyname='key_id')",
-            (),
-            |row| {
-                let bytes: Vec<u8> = row.get(0)?;
-                Ok(bytes)
-            },
-        )
-        .await?;
-    match private_key {
-        Some(bytes) => SignedSecretKey::from_slice(&bytes),
-        None => {
-            let secret = generate_keypair(context).await?;
-            Ok(secret)
-        }
+    let keyring = load_self_secret_keyring_arc(context).await?;
+    if let Some(first) = keyring.first() {
+        return Ok(first.clone());
     }
+    let secret = generate_keypair(context).await?;
+    Ok(secret)
 }
 
-pub(crate) async fn load_self_secret_keyring(context: &Context) -> Result<Vec<SignedSecretKey>> {
-    let keys = context
+pub(crate) async fn load_self_secret_keyring_arc(
+    context: &Context,
+) -> Result<Arc<Vec<SignedSecretKey>>> {
+    let version = context.sql.keypairs_version.load(Ordering::Acquire);
+    if let Some(keys) = context.self_secret_keyring.read().get(version) {
+        return Ok(keys);
+    }
+
+    let keys: Vec<SignedSecretKey> = context
         .sql
         .query_map_vec(
             r#"SELECT private_key
@@ -427,7 +621,20 @@ pub(crate) async fn load_self_secret_keyring(context: &Context) -> Result<Vec<Si
         .into_iter()
         .filter_map(|bytes| SignedSecretKey::from_slice(&bytes).log_err(context).ok())
         .collect();
-    Ok(keys)
+    let arc = Arc::new(keys);
+    if !arc.is_empty() && context.sql.keypairs_version.load(Ordering::Acquire) == version {
+        context
+            .self_secret_keyring
+            .write()
+            .set(version, Arc::clone(&arc));
+    }
+    Ok(arc)
+}
+
+#[cfg(test)]
+pub(crate) async fn load_self_secret_keyring(context: &Context) -> Result<Vec<SignedSecretKey>> {
+    let arc = load_self_secret_keyring_arc(context).await?;
+    Ok((*arc).clone())
 }
 
 impl DcKey for SignedPublicKey {
@@ -569,6 +776,7 @@ pub(crate) async fn store_self_keypair(
             Ok(new_key_id)
         })
         .await?;
+    context.sql.invalidate_keypairs();
     context.emit_event(EventType::AccountsItemChanged);
     config_cache_lock.insert("key_id".to_string(), Some(new_key_id.to_string()));
     Ok(())

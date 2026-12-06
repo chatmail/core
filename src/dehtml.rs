@@ -3,12 +3,11 @@
 //! A module to remove HTML tags from the email text
 
 use std::io::BufRead;
-use std::sync::LazyLock;
 
 use quick_xml::{
     Reader, XmlVersion,
     errors::Error as QuickXmlError,
-    events::{BytesEnd, BytesStart, BytesText},
+    events::{BytesStart, BytesText},
 };
 
 use crate::simplify::{SimplifiedText, simplify_quote};
@@ -99,25 +98,27 @@ pub(crate) fn dehtml(buf: &str) -> Option<SimplifiedText> {
 }
 
 fn dehtml_cleanup(mut text: String) -> String {
-    text.retain(|c| c != '\r');
+    if text.contains('\r') {
+        text.retain(|c| c != '\r');
+    }
     let lines = text.trim().split('\n');
-    let mut text = String::new();
+    let mut out = String::with_capacity(text.len());
     let mut linebreak = false;
     for line in lines {
         if line.chars().all(char::is_whitespace) {
             linebreak = true;
         } else {
-            if !text.is_empty() {
-                text += "\n";
+            if !out.is_empty() {
+                out.push('\n');
                 if linebreak {
-                    text += "\n";
+                    out.push('\n');
                 }
             }
-            text += line.trim_end();
+            out.push_str(line.trim_end());
             linebreak = false;
         }
     }
-    text
+    out
 }
 
 fn dehtml_quick_xml(buf: &str) -> (String, String) {
@@ -131,54 +132,56 @@ fn dehtml_quick_xml(buf: &str) -> (String, String) {
     let mut reader = quick_xml::Reader::from_str(buf);
     reader.config_mut().check_end_names = false;
 
-    let mut buf = Vec::new();
     let mut char_buf = String::with_capacity(4);
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        let prev_pos = reader.buffer_position() as usize;
+        // Zero-copy `read_event()` slices directly into `buf` without copying every tag/text.
+        match reader.read_event() {
             Ok(quick_xml::events::Event::Start(ref e)) => {
                 dehtml_starttag_cb(e, &mut dehtml, &reader)
             }
-            Ok(quick_xml::events::Event::End(ref e)) => dehtml_endtag_cb(e, &mut dehtml),
+            Ok(quick_xml::events::Event::End(ref e)) => {
+                dehtml_endtag_name_cb(e.name().as_ref(), &mut dehtml)
+            }
             Ok(quick_xml::events::Event::Text(ref e)) => dehtml_text_cb(e, &mut dehtml),
-            Ok(quick_xml::events::Event::CData(e)) => {
-                str_cb(&String::from_utf8_lossy(&e as &[_]), &mut dehtml)
+            Ok(quick_xml::events::Event::CData(ref e)) => {
+                str_cb(&String::from_utf8_lossy(e.as_ref()), &mut dehtml)
             }
             Ok(quick_xml::events::Event::Empty(ref e)) => {
                 // Handle empty tags as a start tag immediately followed by end tag.
                 // For example, `<p/>` is treated as `<p></p>`.
                 dehtml_starttag_cb(e, &mut dehtml, &reader);
-                dehtml_endtag_cb(
-                    &BytesEnd::new(String::from_utf8_lossy(e.name().as_ref())),
-                    &mut dehtml,
-                );
+                dehtml_endtag_name_cb(e.name().as_ref(), &mut dehtml);
             }
-            Ok(quick_xml::events::Event::GeneralRef(ref e)) => {
-                match e.resolve_char_ref() {
-                    Err(err) => eprintln!(
-                        "resolve_char_ref() error at position {}: {:?}",
-                        reader.buffer_position(),
-                        err,
-                    ),
-                    Ok(Some(ch)) => {
-                        char_buf.clear();
-                        char_buf.push(ch);
-                        str_cb(&char_buf, &mut dehtml);
-                    }
-                    Ok(None) => {
-                        let event_str = String::from_utf8_lossy(e);
-                        if let Some(s) = quick_xml::escape::resolve_html5_entity(&event_str) {
-                            str_cb(s, &mut dehtml);
-                        } else {
-                            // Nonstandard entity. Add escaped.
-                            str_cb(&format!("&{event_str};"), &mut dehtml);
-                        }
+            Ok(quick_xml::events::Event::GeneralRef(ref e)) => match e.resolve_char_ref() {
+                Err(err) => eprintln!(
+                    "resolve_char_ref() error at position {}: {:?}",
+                    reader.buffer_position(),
+                    err,
+                ),
+                Ok(Some(ch)) => {
+                    char_buf.clear();
+                    char_buf.push(ch);
+                    str_cb(&char_buf, &mut dehtml);
+                }
+                Ok(None) => {
+                    let event_str = String::from_utf8_lossy(e);
+                    if let Some(s) = quick_xml::escape::resolve_html5_entity(&event_str) {
+                        str_cb(s, &mut dehtml);
+                    } else {
+                        // Nonstandard entity. Add escaped.
+                        str_cb(&format!("&{event_str};"), &mut dehtml);
                     }
                 }
-            }
+            },
             Err(QuickXmlError::IllFormed(_)) => {
-                // This is probably not HTML at all and should be left as is.
-                str_cb(&String::from_utf8_lossy(&buf), &mut dehtml);
+                // This is probably not HTML at all (e.g., an unescaped `&` in a URL or prose)
+                // and should be left as is.
+                let cur_pos = reader.buffer_position() as usize;
+                if let Some(raw) = buf.get(prev_pos..cur_pos) {
+                    str_cb(raw, &mut dehtml);
+                }
             }
             Err(e) => {
                 eprintln!(
@@ -190,7 +193,6 @@ fn dehtml_quick_xml(buf: &str) -> (String, String) {
             Ok(quick_xml::events::Event::Eof) => break,
             _ => (),
         }
-        buf.clear();
     }
 
     (dehtml.strbuilder, dehtml.quote)
@@ -206,37 +208,119 @@ fn dehtml_text_cb(event: &BytesText, dehtml: &mut Dehtml) {
     }
 }
 
-fn str_cb(event_str: &str, dehtml: &mut Dehtml) {
-    static LINE_RE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(\r?\n)+").unwrap());
+/// Collapses runs of `\r?\n` into a single `replacement` char and appends to `out` with zero regex overhead.
+fn push_collapsed_line_ends(out: &mut String, s: &str, replacement: char) {
+    if !s.contains('\n') {
+        out.push_str(s);
+        return;
+    }
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut chunk_start = 0;
+    while i < len {
+        let is_lf = bytes.get(i) == Some(&b'\n');
+        let is_crlf =
+            bytes.get(i) == Some(&b'\r') && bytes.get(i.saturating_add(1)) == Some(&b'\n');
+        if is_lf || is_crlf {
+            if let Some(chunk) = s.get(chunk_start..i) {
+                out.push_str(chunk);
+            }
+            out.push(replacement);
+            // Skip entire run of `(\r?\n)+`.
+            while i < len {
+                if bytes.get(i) == Some(&b'\n') {
+                    i = i.saturating_add(1);
+                } else if bytes.get(i) == Some(&b'\r')
+                    && bytes.get(i.saturating_add(1)) == Some(&b'\n')
+                {
+                    i = i.saturating_add(2);
+                } else {
+                    break;
+                }
+            }
+            chunk_start = i;
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    if let Some(tail) = s.get(chunk_start..) {
+        out.push_str(tail);
+    }
+}
 
+fn str_cb(event_str: &str, dehtml: &mut Dehtml) {
     let add_text = dehtml.get_add_text();
     if add_text == AddText::YesRemoveLineEnds {
-        // Replace all line ends with spaces.
-        // E.g. `\r\n\r\n` is replaced with one space.
-        let event_str = LINE_RE.replace_all(event_str, " ");
-
-        // Add a space if `event_str` starts with a space
-        // and there is no whitespace at the end of the buffer yet.
-        // Trim the rest of leading whitespace from `event_str`.
         let buf = dehtml.get_buf();
-        if !buf.ends_with(' ') && !buf.ends_with('\n') && event_str.starts_with(' ') {
-            *buf += " ";
+        if !event_str.contains('\n') {
+            if !buf.ends_with(' ') && !buf.ends_with('\n') && event_str.starts_with(' ') {
+                buf.push(' ');
+            }
+            buf.push_str(event_str.trim_start());
+            return;
         }
-
-        *buf += event_str.trim_start();
+        // Check if replacing leading `(\r?\n)+` with ' ' would make the string start with ' '.
+        let bytes = event_str.as_bytes();
+        let starts_with_space_or_nl = event_str.starts_with(' ')
+            || bytes.first() == Some(&b'\n')
+            || (bytes.first() == Some(&b'\r') && bytes.get(1) == Some(&b'\n'));
+        if !buf.ends_with(' ') && !buf.ends_with('\n') && starts_with_space_or_nl {
+            buf.push(' ');
+        }
+        let trimmed = event_str.trim_start();
+        push_collapsed_line_ends(buf, trimmed, ' ');
     } else if add_text == AddText::YesPreserveLineEnds {
-        *dehtml.get_buf() += LINE_RE.replace_all(event_str, "\n").as_ref();
+        let buf = dehtml.get_buf();
+        push_collapsed_line_ends(buf, event_str, '\n');
+    }
+}
+
+/// Zero-allocation ASCII case-insensitive tag identifier.
+fn match_ascii_tag(raw: &[u8]) -> Option<&'static str> {
+    let trimmed = raw.trim_ascii();
+    if trimmed.eq_ignore_ascii_case(b"p") {
+        Some("p")
+    } else if trimmed.eq_ignore_ascii_case(b"div") {
+        Some("div")
+    } else if trimmed.eq_ignore_ascii_case(b"br") {
+        Some("br")
+    } else if trimmed.eq_ignore_ascii_case(b"a") {
+        Some("a")
+    } else if trimmed.eq_ignore_ascii_case(b"b") {
+        Some("b")
+    } else if trimmed.eq_ignore_ascii_case(b"i") {
+        Some("i")
+    } else if trimmed.eq_ignore_ascii_case(b"em") {
+        Some("em")
+    } else if trimmed.eq_ignore_ascii_case(b"td") {
+        Some("td")
+    } else if trimmed.eq_ignore_ascii_case(b"pre") {
+        Some("pre")
+    } else if trimmed.eq_ignore_ascii_case(b"table") {
+        Some("table")
+    } else if trimmed.eq_ignore_ascii_case(b"style") {
+        Some("style")
+    } else if trimmed.eq_ignore_ascii_case(b"script") {
+        Some("script")
+    } else if trimmed.eq_ignore_ascii_case(b"title") {
+        Some("title")
+    } else if trimmed.eq_ignore_ascii_case(b"strong") {
+        Some("strong")
+    } else if trimmed.eq_ignore_ascii_case(b"blockquote") {
+        Some("blockquote")
+    } else {
+        None
     }
 }
 
 #[expect(clippy::arithmetic_side_effects)]
-fn dehtml_endtag_cb(event: &BytesEnd, dehtml: &mut Dehtml) {
-    let tag = String::from_utf8_lossy(event.name().as_ref())
-        .trim()
-        .to_lowercase();
+fn dehtml_endtag_name_cb(raw_name: &[u8], dehtml: &mut Dehtml) {
+    let Some(tag) = match_ascii_tag(raw_name) else {
+        return;
+    };
 
-    match tag.as_str() {
+    match tag {
         "style" | "script" | "title" | "pre" => {
             *dehtml.get_buf() += "\n\n";
             dehtml.add_text = AddText::YesRemoveLineEnds;
@@ -277,21 +361,36 @@ fn dehtml_starttag_cb<B: std::io::BufRead>(
     dehtml: &mut Dehtml,
     reader: &quick_xml::Reader<B>,
 ) {
-    let tag = String::from_utf8_lossy(event.name().as_ref())
-        .trim()
-        .to_lowercase();
+    let Some(tag) = match_ascii_tag(event.name().as_ref()) else {
+        return;
+    };
 
-    match tag.as_str() {
+    match tag {
         "p" | "table" | "td" => {
             if !dehtml.strbuilder.is_empty() {
                 *dehtml.get_buf() += "\n\n";
             }
             dehtml.add_text = AddText::YesRemoveLineEnds;
         }
-        #[rustfmt::skip]
         "div" => {
-            maybe_push_tag(event, reader, "quote", &mut dehtml.divs_since_quote_div);
-            maybe_push_tag(event, reader, "quoted-content", &mut dehtml.divs_since_quoted_content_div);
+            let need_quote = dehtml.divs_since_quote_div == 0;
+            let need_quoted_content = dehtml.divs_since_quoted_content_div == 0;
+            if !need_quote {
+                dehtml.divs_since_quote_div += 1;
+            }
+            if !need_quoted_content {
+                dehtml.divs_since_quoted_content_div += 1;
+            }
+            if need_quote || need_quoted_content {
+                let (has_quote, has_quoted_content) =
+                    div_contains_quote_attrs(event, reader, need_quote, need_quoted_content);
+                if need_quote && has_quote {
+                    dehtml.divs_since_quote_div += 1;
+                }
+                if need_quoted_content && has_quoted_content {
+                    dehtml.divs_since_quoted_content_div += 1;
+                }
+            }
 
             *dehtml.get_buf() += "\n\n";
             dehtml.add_text = AddText::YesRemoveLineEnds;
@@ -311,17 +410,12 @@ fn dehtml_starttag_cb<B: std::io::BufRead>(
             if let Some(href) = event
                 .html_attributes()
                 .filter_map(|attr| attr.ok())
-                .find(|attr| {
-                    String::from_utf8_lossy(attr.key.as_ref())
-                        .trim()
-                        .to_lowercase()
-                        == "href"
-                })
+                .find(|attr| attr.key.as_ref().trim_ascii().eq_ignore_ascii_case(b"href"))
             {
                 let href = href
                     .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
                     .unwrap_or_default()
-                    .to_string();
+                    .into_owned();
 
                 if !href.is_empty() {
                     dehtml.last_href = Some(href);
@@ -349,29 +443,40 @@ fn pop_tag(count: &mut u32) {
     }
 }
 
-/// In order to know when a specific tag is closed, we need to count the opening and closing tags.
-/// The `counts`s are stored in the `Dehtml` struct.
-#[expect(clippy::arithmetic_side_effects)]
-fn maybe_push_tag(
+/// Checks whether a `<div>` tag contains attributes equal to `"quote"` and/or `"quoted-content"`
+/// in a single attribute pass, avoiding entity decoding on attributes that cannot match.
+fn div_contains_quote_attrs(
     event: &BytesStart,
     reader: &Reader<impl BufRead>,
-    tag_name: &str,
-    count: &mut u32,
-) {
-    if *count > 0 || tag_contains_attr(event, reader, tag_name) {
-        *count += 1;
+    need_quote: bool,
+    need_quoted_content: bool,
+) -> (bool, bool) {
+    let mut has_quote = false;
+    let mut has_quoted_content = false;
+    for attr in event.attributes().flatten() {
+        let raw = attr.value.as_ref();
+        if !raw.contains(&b'&') && !raw.contains(&b'\r') && !raw.contains(&b'\n') && !raw.contains(&b'\t') {
+            if need_quote && !has_quote && raw == b"quote" {
+                has_quote = true;
+            }
+            if need_quoted_content && !has_quoted_content && raw == b"quoted-content" {
+                has_quoted_content = true;
+            }
+        } else if let Ok(v) =
+            attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
+        {
+            if need_quote && !has_quote && v == "quote" {
+                has_quote = true;
+            }
+            if need_quoted_content && !has_quoted_content && v == "quoted-content" {
+                has_quoted_content = true;
+            }
+        }
+        if (!need_quote || has_quote) && (!need_quoted_content || has_quoted_content) {
+            break;
+        }
     }
-}
-
-fn tag_contains_attr(event: &BytesStart, reader: &Reader<impl BufRead>, name: &str) -> bool {
-    event.attributes().any(|r| {
-        r.map(|a| {
-            a.decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
-                .map(|v| v == name)
-                .unwrap_or(false)
-        })
-        .unwrap_or(false)
-    })
+    (has_quote, has_quoted_content)
 }
 
 pub fn dehtml_manually(buf: &str) -> String {

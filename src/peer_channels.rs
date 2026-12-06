@@ -125,6 +125,8 @@ impl Iroh {
             .subscribe_with_opts(topic, JoinOptions::with_bootstrap(node_ids))
             .split();
 
+        ctx.iroh_idle_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let ctx = ctx.clone();
         let subscribe_loop = tokio::spawn(async move {
             if let Err(e) = subscribe_loop(&ctx, gossip_receiver, topic, msg_id, join_tx).await {
@@ -242,8 +244,7 @@ impl Context {
             .read()
             .await
             .values()
-            .next()
-            .and_then(|conf| conf.iroh_relay.clone())
+            .find_map(|conf| conf.iroh_relay.clone())
         {
             RelayMode::Custom(RelayUrl::from(relay_url).into())
         } else {
@@ -478,14 +479,51 @@ pub async fn send_webxdc_realtime_data(ctx: &Context, msg_id: MsgId, data: Vec<u
 /// `send_webxdc_realtime_*()` functions aren't called for the given `msg_id` anymore until the app
 /// is open again.
 pub async fn leave_webxdc_realtime(ctx: &Context, msg_id: MsgId) -> Result<()> {
-    let Some(iroh) = ctx.get_peer_channels().await else {
-        return Ok(());
+    let is_empty = {
+        let Some(iroh) = ctx.get_peer_channels().await else {
+            return Ok(());
+        };
+        let Some(topic) = get_iroh_topic_for_msg(ctx, msg_id).await? else {
+            return Ok(());
+        };
+        iroh.leave_realtime(topic).await?;
+        info!(ctx, "IROH_REALTIME: Left gossip for message {msg_id}");
+        iroh.iroh_channels.read().await.is_empty()
     };
-    let Some(topic) = get_iroh_topic_for_msg(ctx, msg_id).await? else {
-        return Ok(());
-    };
-    iroh.leave_realtime(topic).await?;
-    info!(ctx, "IROH_REALTIME: Left gossip for message {msg_id}");
+
+    if is_empty {
+        // Schedule shutdown of the idle Iroh QUIC/relay endpoint after a grace period so rapid
+        // reopens stay warm, while closing WebXDC apps does not leak background sockets forever.
+        let generation = ctx
+            .iroh_idle_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .wrapping_add(1);
+        let weak_ctx = ctx.get_weak_context();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            let Ok(ctx) = weak_ctx.upgrade() else {
+                return;
+            };
+            if ctx
+                .iroh_idle_generation
+                .load(std::sync::atomic::Ordering::Relaxed)
+                != generation
+            {
+                return;
+            }
+            let mut lock = ctx.iroh.write().await;
+            let should_close = match lock.as_ref() {
+                Some(iroh) => iroh.iroh_channels.read().await.is_empty(),
+                None => false,
+            };
+            if should_close && let Some(iroh) = lock.take() {
+                drop(lock);
+                info!(ctx, "IROH_REALTIME: Closing idle Iroh endpoint.");
+                let _ =
+                    tokio::time::timeout(std::time::Duration::from_secs(60), iroh.close()).await;
+            }
+        });
+    }
 
     Ok(())
 }

@@ -204,47 +204,89 @@ impl HtmlMsgParser {
     /// This allows the final html-file to be self-contained.
     fn cid_to_data_recursive<'a>(
         &'a mut self,
-        context: &'a Context,
+        _context: &'a Context,
         mail: &'a mailparse::ParsedMail<'a>,
     ) -> Result<()> {
-        match get_mime_multipart_type(&mail.ctype) {
-            MimeMultipartType::Multiple => {
-                for cur_data in &mail.subparts {
-                    self.cid_to_data_recursive(context, cur_data)?;
-                }
-                Ok(())
-            }
-            MimeMultipartType::Message => Ok(()),
-            MimeMultipartType::Single => {
-                let mimetype = mail.ctype.mimetype.parse::<Mime>()?;
-                if mimetype.type_() == mime::IMAGE
-                    && let Some(cid) = mail.headers.get_header_value(HeaderDef::ContentId)
-                    && let Ok(cid) = parse_message_id(&cid)
-                    && let Ok(replacement) = mimepart_to_data_url(mail)
-                {
-                    let re_string = format!(
-                        "(<img[^>]*src[^>]*=[^>]*)(cid:{})([^>]*>)",
-                        regex::escape(&cid)
-                    );
-                    match regex::Regex::new(&re_string) {
-                        Ok(re) => {
-                            self.html = re
-                                .replace_all(
-                                    &self.html,
-                                    format!("${{1}}{replacement}${{3}}").as_str(),
-                                )
-                                .as_ref()
-                                .to_string()
-                        }
-                        Err(e) => warn!(
-                            context,
-                            "Cannot create regex for cid: {} throws {}", re_string, e
-                        ),
+        if !self.html.contains("cid:") {
+            return Ok(());
+        }
+
+        fn collect_cid_images<'m>(
+            mail: &'m mailparse::ParsedMail<'m>,
+            out: &mut std::collections::HashMap<String, &'m mailparse::ParsedMail<'m>>,
+        ) -> Result<()> {
+            match get_mime_multipart_type(&mail.ctype) {
+                MimeMultipartType::Multiple => {
+                    for cur_data in &mail.subparts {
+                        collect_cid_images(cur_data, out)?;
                     }
+                    Ok(())
                 }
-                Ok(())
+                MimeMultipartType::Message => Ok(()),
+                MimeMultipartType::Single => {
+                    let mimetype = mail.ctype.mimetype.parse::<Mime>()?;
+                    if mimetype.type_() == mime::IMAGE
+                        && let Some(cid) = mail.headers.get_header_value(HeaderDef::ContentId)
+                        && let Ok(cid) = parse_message_id(&cid)
+                    {
+                        out.insert(cid, mail);
+                    }
+                    Ok(())
+                }
             }
         }
+
+        let mut cid_parts = std::collections::HashMap::new();
+        collect_cid_images(mail, &mut cid_parts)?;
+        if cid_parts.is_empty() {
+            return Ok(());
+        }
+
+        // Single-pass static regex replacement avoids dynamic Regex compilation per image
+        // and O(K^2 * S) repeated copying of previously-inlined base64 payloads.
+        static IMG_CID_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r#"(<img[^>]*src[^>]*=[^>]*)(cid:([^\s"'<>]+))([^>]*>)"#).unwrap()
+        });
+
+        let mut encoded_cache: std::collections::HashMap<String, Option<String>> =
+            std::collections::HashMap::new();
+        let mut out = String::with_capacity(self.html.len());
+        let mut last = 0usize;
+        let mut replaced_any = false;
+
+        for caps in IMG_CID_RE.captures_iter(&self.html) {
+            let (Some(full), Some(prefix), Some(cid_match), Some(suffix)) =
+                (caps.get(0), caps.get(1), caps.get(3), caps.get(4))
+            else {
+                continue;
+            };
+            let cid = cid_match.as_str();
+            let Some(&part) = cid_parts.get(cid) else {
+                continue;
+            };
+            let data_url = encoded_cache
+                .entry(cid.to_string())
+                .or_insert_with(|| mimepart_to_data_url(part).ok());
+            if let Some(replacement) = data_url {
+                if let Some(before) = self.html.get(last..full.start()) {
+                    out.push_str(before);
+                }
+                out.push_str(prefix.as_str());
+                out.push_str(replacement);
+                out.push_str(suffix.as_str());
+                last = full.end();
+                replaced_any = true;
+            }
+        }
+
+        if replaced_any {
+            if let Some(tail) = self.html.get(last..) {
+                out.push_str(tail);
+            }
+            self.html = out;
+        }
+
+        Ok(())
     }
 }
 

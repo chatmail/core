@@ -72,7 +72,8 @@ impl Context {
     pub(crate) async fn quota_needs_update(&self, transport_id: u32, ratelimit_secs: u64) -> bool {
         let quota = self.quota.read().await;
         quota.get(&transport_id).is_none_or(|quota| {
-            time_elapsed(&quota.modified) >= Duration::from_secs(ratelimit_secs)
+            !matches!(quota.recent, Err(Error::NotSupportedByProvider))
+                && time_elapsed(&quota.modified) >= Duration::from_secs(ratelimit_secs)
         })
     }
 
@@ -95,16 +96,25 @@ impl Context {
             Err(Error::NotSupportedByProvider)
         };
 
-        self.quota.write().await.insert(
+        let mut map = self.quota.write().await;
+        let changed = match (map.get(&transport_id).map(|q| &q.recent), &quota) {
+            (Some(Ok(old)), Ok(new)) => old != new,
+            (Some(Err(Error::NotSupportedByProvider)), Err(Error::NotSupportedByProvider)) => false,
+            _ => true,
+        };
+        map.insert(
             transport_id,
             QuotaInfo {
                 recent: quota,
                 modified: tools::Time::now(),
             },
         );
+        drop(map);
 
         info!(self, "Transport {transport_id}: Updated quota.");
-        self.emit_event(EventType::ConnectivityChanged);
+        if changed {
+            self.emit_event(EventType::ConnectivityChanged);
+        }
         Ok(())
     }
 }

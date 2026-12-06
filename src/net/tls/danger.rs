@@ -2,6 +2,8 @@
 //!
 //! We want to accept expired certificates.
 
+use std::sync::{Arc, LazyLock};
+
 use rustls::RootCertStore;
 use rustls::client::{verify_server_cert_signed_by_trust_anchor, verify_server_name};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -10,10 +12,16 @@ use tokio_rustls::rustls;
 
 use crate::net::tls::spki::spki_hash;
 
+static ROOT_CERT_STORE: LazyLock<Arc<RootCertStore>> = LazyLock::new(|| {
+    Arc::new(RootCertStore::from_iter(
+        webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
+    ))
+});
+
 #[derive(Debug)]
 pub(super) struct CustomCertificateVerifier {
     /// Root certificates.
-    root_cert_store: RootCertStore,
+    root_cert_store: Arc<RootCertStore>,
 
     /// Expected SPKI hash as a base64 of SHA-256.
     spki_hash: Option<String>,
@@ -21,10 +29,8 @@ pub(super) struct CustomCertificateVerifier {
 
 impl CustomCertificateVerifier {
     pub(super) fn new(spki_hash: Option<String>) -> Self {
-        let root_cert_store =
-            RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         Self {
-            root_cert_store,
+            root_cert_store: Arc::clone(&ROOT_CERT_STORE),
             spki_hash,
         }
     }

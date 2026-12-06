@@ -521,7 +521,7 @@ async fn next_delete_device_after_timestamp(context: &Context) -> Result<Option<
                   AND chat_id != ?
                 HAVING count(*) > 0
                 "#,
-                (ChatId::TRASH, self_chat_id, device_chat_id),
+                (ChatId::LAST_SPECIAL, self_chat_id, device_chat_id),
             )
             .await?;
 
@@ -579,6 +579,7 @@ async fn next_expiration_timestamp(context: &Context) -> Option<i64> {
 
 #[expect(clippy::arithmetic_side_effects)]
 pub(crate) async fn ephemeral_loop(context: &Context, interrupt_receiver: Receiver<()>) {
+    let mut consecutive_immediate_runs: u32 = 0;
     loop {
         let ephemeral_timestamp = next_expiration_timestamp(context).await;
 
@@ -592,7 +593,24 @@ pub(crate) async fn ephemeral_loop(context: &Context, interrupt_receiver: Receiv
             now + Duration::from_secs(86400) // 1 day
         };
 
-        if let Ok(duration) = until.duration_since(now) {
+        let wait_duration = match until.duration_since(now) {
+            Ok(duration) => {
+                consecutive_immediate_runs = 0;
+                Some(duration)
+            }
+            Err(_) if consecutive_immediate_runs >= 2 => {
+                // Guard against a 100% CPU spin loop if a DB error or un-deletable row
+                // keeps `until <= now` across consecutive iterations.
+                let backoff_secs = (1u64 << consecutive_immediate_runs.min(8)).min(300);
+                Some(Duration::from_secs(backoff_secs))
+            }
+            Err(_) => {
+                consecutive_immediate_runs = consecutive_immediate_runs.saturating_add(1);
+                None
+            }
+        };
+
+        if let Some(duration) = wait_duration {
             info!(
                 context,
                 "Ephemeral loop waiting for deletion in {} or interrupt",
@@ -601,6 +619,7 @@ pub(crate) async fn ephemeral_loop(context: &Context, interrupt_receiver: Receiv
             match timeout(duration, interrupt_receiver.recv()).await {
                 Ok(Ok(())) => {
                     // received an interruption signal, recompute waiting time (if any)
+                    consecutive_immediate_runs = 0;
                     continue;
                 }
                 Ok(Err(err)) => {

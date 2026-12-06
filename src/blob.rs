@@ -86,17 +86,8 @@ impl<'a> BlobObject<'a> {
                 &temp_path
             };
 
-            let hash = file_hash(src_in_blobdir)?.to_hex();
-            let hash = hash.as_str();
-            let hash = hash.get(0..31).unwrap_or(hash);
-            let new_file =
-                if let Some(extension) = original_name.extension().filter(|e| e.len() <= 32) {
-                    let extension = extension.to_string_lossy().to_lowercase();
-                    let extension = sanitize_filename(&extension);
-                    format!("$BLOBDIR/{hash}.{extension}")
-                } else {
-                    format!("$BLOBDIR/{hash}")
-                };
+            let hash = file_hash(src_in_blobdir)?;
+            let new_file = blob_name_from_hash(hash, original_name);
 
             let blob = BlobObject {
                 blobdir,
@@ -129,6 +120,15 @@ impl<'a> BlobObject<'a> {
     ) -> Result<BlobObject<'a>> {
         task::block_in_place(|| {
             let blobdir = context.get_blobdir();
+            // Hash directly in memory instead of writing and re-reading from disk.
+            let hash = blake3::hash(data);
+            let new_file = blob_name_from_hash(hash, Path::new(original_name));
+            let blob = BlobObject {
+                blobdir,
+                name: new_file,
+            };
+            let new_path = blob.to_abs_path();
+
             let temp_path = blobdir.join(format!("tmp-{}", rand::random::<u64>()));
             if std::fs::write(&temp_path, data).is_err() {
                 // Maybe the blobdir didn't exist
@@ -136,7 +136,10 @@ impl<'a> BlobObject<'a> {
                 std::fs::write(&temp_path, data).context("writing new blobfile failed")?;
             };
 
-            BlobObject::create_and_deduplicate(context, &temp_path, Path::new(original_name))
+            // Atomic rename updates mtime and restores any corrupted existing blob.
+            std::fs::rename(&temp_path, &new_path)?;
+            context.emit_event(EventType::NewBlobFile(blob.as_name().to_string()));
+            Ok(blob)
         })
     }
 
@@ -351,6 +354,24 @@ impl<'a> BlobObject<'a> {
                 return Ok(name);
             }
 
+            let exceeds_max_bytes = nr_bytes > max_bytes as u64;
+            let imgreader = if !exceeds_max_bytes && exif.is_none() {
+                // Fast path: when byte size fits and there is no EXIF to strip, check header
+                // dimensions without decoding the entire uncompressed multi-MB bitmap.
+                let (w, h) = imgreader
+                    .into_dimensions()
+                    .context("Failed to read image dimensions")?;
+                if !is_avatar || (w <= max_wh && h <= max_wh) {
+                    return Ok(name);
+                }
+                file.rewind()?;
+                ImageReader::new(std::io::BufReader::new(&file))
+                    .with_guessed_format()
+                    .context("Failed to guess image format due to I/O error")?
+            } else {
+                imgreader
+            };
+
             let mut img = match fmt {
                 image::ImageFormat::WebP => {
                     // `with_guessed_format()` restores file position,
@@ -535,6 +556,19 @@ impl<'a> BlobObject<'a> {
     }
 }
 
+fn blob_name_from_hash(hash: blake3::Hash, original_name: &Path) -> String {
+    let hash_hex = hash.to_hex();
+    let hash = hash_hex.as_str();
+    let hash = hash.get(0..31).unwrap_or(hash);
+    if let Some(extension) = original_name.extension().filter(|e| e.len() <= 32) {
+        let extension = extension.to_string_lossy().to_lowercase();
+        let extension = sanitize_filename(&extension);
+        format!("$BLOBDIR/{hash}.{extension}")
+    } else {
+        format!("$BLOBDIR/{hash}")
+    }
+}
+
 fn file_hash(src: &Path) -> Result<blake3::Hash> {
     ensure!(
         !src.starts_with("$BLOBDIR/"),
@@ -664,7 +698,11 @@ fn encode_img(
             // Convert image into RGB8 to avoid the error
             // "The encoder or decoder for Jpeg does not support the color type Rgba8"
             // (<https://github.com/image-rs/image/issues/2211>).
-            img.clone().into_rgb8().write_with_encoder(encoder)?;
+            if let Some(rgb) = img.as_rgb8() {
+                rgb.write_with_encoder(encoder)?;
+            } else {
+                img.to_rgb8().write_with_encoder(encoder)?;
+            }
         }
     }
     Ok(())
@@ -694,6 +732,20 @@ fn encoded_img_exceeds_bytes(
 
 /// Removes transparency from an image using a white background.
 fn add_white_bg(img: &mut DynamicImage) {
+    if !img.color().has_alpha() {
+        return;
+    }
+    if let Some(rgba) = img.as_mut_rgba8() {
+        for pixel in rgba.pixels_mut() {
+            if pixel.0[3] == 255 {
+                continue;
+            }
+            let mut bg = Rgba([255u8, 255, 255, 255]);
+            bg.blend(pixel);
+            *pixel = bg;
+        }
+        return;
+    }
     for y in 0..img.height() {
         for x in 0..img.width() {
             let mut p = Rgba([255u8, 255, 255, 255]);

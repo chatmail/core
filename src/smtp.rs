@@ -480,7 +480,7 @@ pub(crate) async fn send_msg_to_smtp(context: &Context, smtp: &mut Smtp, rowid: 
             else {
                 return Ok(None);
             };
-            let queued_mail = queue::load_queued_mail(transaction, rowid)
+            let queued_mail = queue::load_queued_mail_cached(Some(context), transaction, rowid)
                 .with_context(|| format!("Failed to load queued mail for {rowid}"))?;
             Ok(Some((queued_mail, msg_id, retries)))
         })

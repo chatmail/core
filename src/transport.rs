@@ -505,6 +505,7 @@ pub(crate) async fn save_transport(
             Ok(modified)
         })
         .await?;
+    context.sql.invalidate_transports();
 
     Ok(modified)
 }
@@ -637,6 +638,9 @@ pub(crate) async fn sync_transports(
             Ok(deleted_ids)
         })
         .await?;
+    if !deleted_ids.is_empty() {
+        context.sql.invalidate_transports();
+    }
 
     for transport_id in &deleted_ids {
         purge_transport_caches(context, *transport_id).await;
@@ -714,7 +718,9 @@ pub async fn add_pseudo_transport(context: &Context, addr: &str) -> Result<()> {
         ).with_context(|| format!("Failed to insert pseudo transport for {addr:?}"))?;
         update_configured_addr(transaction)?;
         Ok(())
-    }).await
+    }).await?;
+    context.sql.invalidate_transports();
+    Ok(())
 }
 
 /// Update deprecated `configured_addr` config so it points to the first transport.

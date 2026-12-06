@@ -41,6 +41,11 @@ impl Events {
         Self { _receiver, sender }
     }
 
+    /// Returns true if at least one active [`EventEmitter`] is listening for events.
+    pub(crate) fn has_receivers(&self) -> bool {
+        self.sender.receiver_count() > 0
+    }
+
     /// Emits an event into event channel.
     ///
     /// If the channel is full, deletes the oldest event first.
@@ -114,14 +119,16 @@ impl EventEmitter {
     /// Returns empty vector if the sender has been dropped.
     pub async fn recv_batch(&self) -> Vec<Event> {
         let mut lock = self.0.lock().await;
-        let mut res = match lock.recv_direct().await {
-            Err(async_broadcast::RecvError::Overflowed(n)) => vec![Event {
+        let first = match lock.recv_direct().await {
+            Err(async_broadcast::RecvError::Overflowed(n)) => Event {
                 id: 0,
                 typ: EventType::EventChannelOverflow { n },
-            }],
+            },
             Err(async_broadcast::RecvError::Closed) => return Vec::new(),
-            Ok(event) => vec![event],
+            Ok(event) => event,
         };
+        let mut res = Vec::with_capacity(16);
+        res.push(first);
 
         // Return up to 100 events in a single batch
         // to have a limit on used memory if events arrive too fast.

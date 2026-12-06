@@ -36,12 +36,15 @@ pub fn spki_hash(spki: &SubjectPublicKeyInfoDer) -> String {
 pub struct SpkiHashStore {
     /// Map from hostnames to base64 of SHA-256 hashes.
     pub hash_store: RwLock<BTreeMap<String, String>>,
+    /// Timestamp when each hostname's SPKI hash was last written to SQLite.
+    last_saved: RwLock<BTreeMap<String, i64>>,
 }
 
 impl SpkiHashStore {
     pub fn new() -> Self {
         Self {
             hash_store: RwLock::new(BTreeMap::new()),
+            last_saved: RwLock::new(BTreeMap::new()),
         }
     }
 
@@ -80,10 +83,26 @@ impl SpkiHashStore {
         sql: &Sql,
         timestamp: i64,
     ) -> Result<()> {
+        const REFRESH_INTERVAL_SECS: i64 = 24 * 60 * 60;
         let hash = spki_hash(spki);
+        let unchanged_and_fresh = self
+            .hash_store
+            .read()
+            .get(hostname)
+            .is_some_and(|existing| existing == &hash)
+            && self.last_saved.read().get(hostname).is_some_and(|&ts| {
+                timestamp >= ts && timestamp.saturating_sub(ts) < REFRESH_INTERVAL_SECS
+            });
+        if unchanged_and_fresh {
+            return Ok(());
+        }
+
         self.hash_store
             .write()
             .insert(hostname.to_string(), hash.clone());
+        self.last_saved
+            .write()
+            .insert(hostname.to_string(), timestamp);
         sql.execute(
             "INSERT OR REPLACE INTO tls_spki (host, spki_hash, timestamp) VALUES (?, ?, ?)",
             (hostname, hash, timestamp),
@@ -120,6 +139,7 @@ impl SpkiHashStore {
             .await?;
 
         let mut lock = self.hash_store.write();
+        let mut saved_lock = self.last_saved.write();
         for host in removed_hosts {
             // We may accidentally remove a host that was added
             // to the cache after SQL query but before we got
@@ -127,6 +147,7 @@ impl SpkiHashStore {
             // It is unlikely and will only result
             // in additional SQL query next time.
             lock.remove(&host);
+            saved_lock.remove(&host);
         }
         Ok(())
     }

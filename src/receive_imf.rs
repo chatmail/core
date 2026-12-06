@@ -27,9 +27,7 @@ use crate::events::EventType;
 use crate::headerdef::HeaderDef;
 use crate::imap::{GENERATED_PREFIX, markseen_on_imap_table};
 use crate::key::{DcKey, Fingerprint, SignedPublicKey};
-use crate::key::{
-    load_self_public_key, load_self_public_key_opt, self_fingerprint, self_fingerprint_opt,
-};
+use crate::key::{self_fingerprint, self_fingerprint_opt};
 use crate::log::{LogExt as _, warn};
 use crate::message::{
     self, Message, MessageState, MsgId, Viewtype, insert_tombstone, rfc724_mid_exists,
@@ -384,7 +382,8 @@ async fn get_to_and_past_contact_ids(
                     // If there are extra recipient fingerprints, it may be a non-chat "implicit
                     // Bcc" message. Fall back to in-chat lookup if so.
                     if !recipient_fps.is_empty() && recipient_fps.len() <= 2 {
-                        let self_fp = load_self_public_key(context).await?.dc_fingerprint();
+                        let self_fp: Fingerprint =
+                            crate::key::self_fingerprint(context).await?.parse()?;
                         recipient_fps.retain(|fp| *fp != self_fp);
                         if recipient_fps.is_empty() {
                             vec![Some(ContactId::SELF)]
@@ -537,8 +536,9 @@ pub(crate) async fn receive_imf_inner(
 
     if let Some((_, recipient_fps)) = &mime_parser.signature
         && !recipient_fps.is_empty()
-        && let Some(self_pubkey) = load_self_public_key_opt(context).await?
-        && !recipient_fps.contains(&self_pubkey.dc_fingerprint())
+        && let Some(self_fp_hex) = crate::key::self_fingerprint_opt(context).await?
+        && let Ok(self_fp) = self_fp_hex.parse::<Fingerprint>()
+        && !recipient_fps.contains(&self_fp)
     {
         warn!(
             context,
@@ -1127,13 +1127,15 @@ pub async fn from_field_to_contact_id(
         let from_id_blocked = contact.blocked;
         let incoming_origin = contact.origin;
 
-        context
-            .sql
-            .execute(
-                "UPDATE contacts SET addr=? WHERE id=?",
-                (from_addr, from_id),
-            )
-            .await?;
+        if contact.get_addr() != from_addr.as_ref() {
+            context
+                .sql
+                .execute(
+                    "UPDATE contacts SET addr=? WHERE id=?",
+                    (from_addr, from_id),
+                )
+                .await?;
+        }
 
         Ok(Some((from_id, from_id_blocked, incoming_origin)))
     }
@@ -1996,17 +1998,6 @@ async fn add_parts(
     // `true` finally.
     let mut save_mime_modified = false;
 
-    let mime_headers = if mime_parser.is_mime_modified {
-        let headers = if !mime_parser.decoded_data.is_empty() {
-            mime_parser.decoded_data.clone()
-        } else {
-            imf_raw.to_vec()
-        };
-        tokio::task::block_in_place(move || buf_compress(&headers))?
-    } else {
-        Vec::new()
-    };
-
     let mut created_db_entries = Vec::with_capacity(mime_parser.parts.len());
 
     if let Some(m) = group_changes.better_msg {
@@ -2027,6 +2018,21 @@ async fn add_parts(
         ChatId::TRASH
     } else {
         chat_id
+    };
+
+    // Only run Brotli compression when the compressed MIME payload will actually be stored
+    // (either for a non-trashed message or for a Chat-Edit message), and borrow instead of cloning.
+    let needs_mime_headers = mime_parser.is_mime_modified
+        && (!chat_id.is_trash() || mime_parser.get_header(HeaderDef::ChatEdit).is_some());
+    let mime_headers = if needs_mime_headers {
+        let headers_slice: &[u8] = if !mime_parser.decoded_data.is_empty() {
+            &mime_parser.decoded_data
+        } else {
+            imf_raw
+        };
+        tokio::task::block_in_place(|| buf_compress(headers_slice))?
+    } else {
+        Vec::new()
     };
 
     for (group_changes_msg, cmd, added_removed_id) in group_changes.extra_msgs {
@@ -3218,22 +3224,32 @@ async fn apply_group_changes(
             .await?;
     }
 
-    let new_chat_contacts = BTreeSet::<ContactId>::from_iter(
-        chat::get_chat_contacts(context, chat.id)
-            .await?
-            .iter()
-            .copied(),
-    );
-
-    // These are for adding info messages about implicit membership changes.
-    let mut added_ids: BTreeSet<ContactId> = new_chat_contacts
-        .difference(&chat_contacts)
-        .copied()
-        .collect();
-    let mut removed_ids: BTreeSet<ContactId> = chat_contacts
-        .difference(&new_chat_contacts)
-        .copied()
-        .collect();
+    let (new_chat_contacts_has_self, mut added_ids, mut removed_ids) = if send_event_chat_modified {
+        let new_chat_contacts = BTreeSet::<ContactId>::from_iter(
+            chat::get_chat_contacts(context, chat.id)
+                .await?
+                .iter()
+                .copied(),
+        );
+        let has_self = new_chat_contacts.contains(&ContactId::SELF);
+        (
+            has_self,
+            new_chat_contacts
+                .difference(&chat_contacts)
+                .copied()
+                .collect::<BTreeSet<ContactId>>(),
+            chat_contacts
+                .difference(&new_chat_contacts)
+                .copied()
+                .collect::<BTreeSet<ContactId>>(),
+        )
+    } else {
+        (
+            chat_contacts.contains(&ContactId::SELF),
+            BTreeSet::new(),
+            BTreeSet::new(),
+        )
+    };
     let id_was_already_added = if let Some(added_id) = added_id {
         !added_ids.remove(&added_id)
     } else {
@@ -3244,7 +3260,7 @@ async fn apply_group_changes(
     }
 
     let group_changes_msgs = if !chat_contacts.contains(&ContactId::SELF)
-        && new_chat_contacts.contains(&ContactId::SELF)
+        && new_chat_contacts_has_self
     {
         Vec::new()
     } else {
@@ -4049,7 +4065,7 @@ async fn add_or_lookup_contacts_by_address_list(
 async fn add_or_lookup_key_contacts(
     context: &Context,
     address_list: &[SingleInfo],
-    gossiped_keys: &BTreeMap<String, SignedPublicKey>,
+    gossiped_keys: &BTreeMap<String, std::sync::Arc<SignedPublicKey>>,
     fingerprints: &[Fingerprint],
     origin: Origin,
 ) -> Result<Vec<Option<ContactId>>> {

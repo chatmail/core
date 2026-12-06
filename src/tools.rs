@@ -627,7 +627,13 @@ pub(crate) fn buf_compress(buf: &[u8]) -> Result<Vec<u8>> {
     // single large files too much, esp. on low-budget devices.
     // in tests (see #4129), this makes a difference, without compressing much worse.
     let q: u32 = if buf.len() > 1_000_000 { 4 } else { 6 };
-    let lgwin: u32 = 22; // log2(LZ77 window size), it's the default for brotli CLI tool.
+    // Window size is `(1 << lgwin) - 16`. Clamping `lgwin` to the input length avoids
+    // allocating multi-MiB LZ77 hash tables and ring buffers for small emails while
+    // keeping identical compression quality.
+    let needed = buf.len().saturating_add(16);
+    let lgwin: u32 = usize::BITS
+        .saturating_sub(needed.saturating_sub(1).leading_zeros())
+        .clamp(10, 22);
     let mut compressor = brotli::CompressorWriter::new(Vec::new(), BROTLI_BUFSZ, q, lgwin);
     compressor.write_all(buf)?;
     Ok(compressor.into_inner())
@@ -647,9 +653,16 @@ pub(crate) fn buf_decompress(buf: &[u8]) -> Result<Vec<u8>> {
 
 /// Returns the given `&str` if already lowercased to avoid allocation, otherwise lowercases it.
 pub(crate) fn to_lowercase(s: &str) -> Cow<'_, str> {
-    match s.chars().all(char::is_lowercase) {
-        true => Cow::Borrowed(s),
-        false => Cow::Owned(s.to_lowercase()),
+    if s.is_ascii() {
+        if !s.bytes().any(|b| b.is_ascii_uppercase()) {
+            return Cow::Borrowed(s);
+        }
+        return Cow::Owned(s.to_ascii_lowercase());
+    }
+    if !s.chars().any(char::is_uppercase) {
+        Cow::Borrowed(s)
+    } else {
+        Cow::Owned(s.to_lowercase())
     }
 }
 

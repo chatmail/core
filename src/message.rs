@@ -33,8 +33,8 @@ use crate::reaction::get_msg_reactions;
 use crate::summary::Summary;
 use crate::sync::SyncData;
 use crate::tools::{
-    create_outgoing_rfc724_mid, get_filebytes, get_filemeta, gm2local_offset, read_file,
-    sanitize_filename, time, timestamp_to_str, truncate_msg_text,
+    create_outgoing_rfc724_mid, get_filebytes, gm2local_offset, sanitize_filename, time,
+    timestamp_to_str, truncate_msg_text,
 };
 
 /// Message ID, including reserved IDs.
@@ -733,9 +733,13 @@ impl Message {
                 )
                 && !self.param.exists(Param::Width)
             {
-                let buf = read_file(context, &path_and_filename).await?;
+                let abs_path = crate::tools::get_abs_path(context, &path_and_filename);
+                let dimensions = tokio::task::block_in_place(|| -> Result<(u32, u32)> {
+                    let reader = image::ImageReader::open(&abs_path)?.with_guessed_format()?;
+                    Ok(reader.into_dimensions()?)
+                });
 
-                match get_filemeta(&buf) {
+                match dimensions {
                     Ok((width, height)) => {
                         self.param.set_int(Param::Width, width as i32);
                         self.param.set_int(Param::Height, height as i32);
@@ -1812,9 +1816,11 @@ pub async fn markseen_msgs(context: &Context, msg_ids: Vec<MsgId>) -> Result<()>
 
     let old_last_msg_id = MsgId::new(context.get_config_u32(Config::LastMsgId).await?);
     let last_msg_id = msg_ids.iter().fold(&old_last_msg_id, std::cmp::max);
-    context
-        .set_config_internal(Config::LastMsgId, Some(&last_msg_id.to_u32().to_string()))
-        .await?;
+    if *last_msg_id != old_last_msg_id {
+        context
+            .set_config_internal(Config::LastMsgId, Some(&last_msg_id.to_u32().to_string()))
+            .await?;
+    }
 
     let should_send_mdns = context.should_send_mdns().await?;
     let bcc_self = context.get_config_bool(Config::BccSelf).await?;
@@ -1877,8 +1883,8 @@ pub async fn markseen_msgs(context: &Context, msg_ids: Vec<MsgId>) -> Result<()>
             update_msg_state(tx, id, MessageState::InSeen)?;
             info!(context, "Seen message {}.", id);
 
-            insert_imap_markseen(tx, &curr_rfc724_mid)?;
-            trigger_imap_interrupt = true;
+            let inserted = insert_imap_markseen(tx, &curr_rfc724_mid)?;
+            trigger_imap_interrupt |= inserted > 0;
 
             // Read receipts for system messages are never sent to contacts.
             // These messages have no place to display received read receipt

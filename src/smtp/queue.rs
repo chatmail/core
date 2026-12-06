@@ -202,13 +202,15 @@ pub(crate) fn enqueue_mail(
     Ok(row_id)
 }
 
-/// Loads the queued mail from `smtp2` table and the list of recipients.
-pub(crate) fn load_queued_mail(
+/// Loads the queued mail from `smtp2` table and the list of recipients,
+/// reusing cached verified peer public keys when `context` is provided.
+pub(crate) fn load_queued_mail_cached(
+    context: Option<&Context>,
     transaction: &mut rusqlite::Transaction<'_>,
     row_id: i64,
 ) -> Result<QueuedMail> {
-    let (mut queued_mail, encryption_fingerprints) = transaction
-        .query_row_and_then(
+    let (mut queued_mail, encryption_fingerprints) = {
+        let mut stmt = transaction.prepare_cached(
             "
 SELECT display_name,
        rfc724_mid,
@@ -224,96 +226,137 @@ SELECT display_name,
        bcc_self
 FROM smtp2 WHERE id = ?
 ",
-            (row_id,),
-            |row| {
-                let display_name: String = row.get(0)?;
-                let rfc724_mid: String = row.get(1)?;
-                let raw_message: Vec<u8> = row.get(2)?;
-                let should_attach_pubkey: bool = row.get(3)?;
-                let should_compress: bool = row.get(4)?;
-                let should_sign: bool = row.get(5)?;
-                let is_encrypted: bool = row.get(6)?;
-                let shared_secret: String = row.get(7)?;
-                let encryption_fingerprints: String = row.get(8)?;
-                let encryption_fingerprints: Vec<String> = if encryption_fingerprints.is_empty() {
-                    Vec::new()
-                } else {
-                    encryption_fingerprints
-                        .split(' ')
-                        .map(|s| s.to_string())
-                        .collect()
-                };
-                let recipients: String = row.get(9)?;
-                let recipients: Vec<String> = if recipients.is_empty() {
-                    Vec::new()
-                } else {
-                    recipients.split(' ').map(|s| s.to_string()).collect()
-                };
-                debug_assert!(!recipients.iter().any(|s| s.is_empty()));
-                let sent_to: String = row.get(10)?;
-                let sent_to: Vec<String> = if sent_to.is_empty() {
-                    Vec::new()
-                } else {
-                    sent_to.split(' ').map(|s| s.to_string()).collect()
-                };
-                let bcc_self: bool = row.get(11)?;
+        )?;
+        let mut rows = stmt.query_and_then((row_id,), |row| {
+            let display_name: String = row.get(0)?;
+            let rfc724_mid: String = row.get(1)?;
+            let raw_message: Vec<u8> = row.get(2)?;
+            let should_attach_pubkey: bool = row.get(3)?;
+            let should_compress: bool = row.get(4)?;
+            let should_sign: bool = row.get(5)?;
+            let is_encrypted: bool = row.get(6)?;
+            let shared_secret: String = row.get(7)?;
+            let encryption_fingerprints: String = row.get(8)?;
+            let encryption_fingerprints: Vec<String> = if encryption_fingerprints.is_empty() {
+                Vec::new()
+            } else {
+                encryption_fingerprints
+                    .split(' ')
+                    .map(|s| s.to_string())
+                    .collect()
+            };
+            let recipients: String = row.get(9)?;
+            let recipients: Vec<String> = if recipients.is_empty() {
+                Vec::new()
+            } else {
+                recipients.split(' ').map(|s| s.to_string()).collect()
+            };
+            debug_assert!(!recipients.iter().any(|s| s.is_empty()));
+            let sent_to: String = row.get(10)?;
+            let sent_to: Vec<String> = if sent_to.is_empty() {
+                Vec::new()
+            } else {
+                sent_to.split(' ').map(|s| s.to_string()).collect()
+            };
+            let bcc_self: bool = row.get(11)?;
 
-                let encryption = match (
-                    is_encrypted,
-                    shared_secret.is_empty(),
-                    encryption_fingerprints.is_empty(),
-                ) {
-                    (false, true, true) => Encryption::No,
-                    (true, false, true) => Encryption::Symmetric { shared_secret },
-                    (true, true, _) => Encryption::Asymmetric {
-                        // Public keys are loaded below based on the encryption fingerprints.
-                        encryption_pubkeys: Vec::new(),
-                    },
-                    _ => bail!("Invalid encryption in smtp2 row"),
-                };
-                Ok::<_, anyhow::Error>((
-                    QueuedMail {
-                        raw_message,
-                        display_name,
-                        rfc724_mid,
-                        encryption,
-                        should_attach_pubkey,
-                        should_compress,
-                        should_sign,
-                        recipients,
-                        sent_to,
-                        bcc_self,
-                    },
-                    encryption_fingerprints,
-                ))
-            },
-        )
-        .with_context(|| format!("Failed to select row {row_id} from smtp2 table"))?;
+            let encryption = match (
+                is_encrypted,
+                shared_secret.is_empty(),
+                encryption_fingerprints.is_empty(),
+            ) {
+                (false, true, true) => Encryption::No,
+                (true, false, true) => Encryption::Symmetric { shared_secret },
+                (true, true, _) => Encryption::Asymmetric {
+                    // Public keys are loaded below based on the encryption fingerprints.
+                    encryption_pubkeys: Vec::new(),
+                },
+                _ => bail!("Invalid encryption in smtp2 row"),
+            };
+            Ok::<_, anyhow::Error>((
+                QueuedMail {
+                    raw_message,
+                    display_name,
+                    rfc724_mid,
+                    encryption,
+                    should_attach_pubkey,
+                    should_compress,
+                    should_sign,
+                    recipients,
+                    sent_to,
+                    bcc_self,
+                },
+                encryption_fingerprints,
+            ))
+        })?;
+        rows.next()
+            .transpose()
+            .with_context(|| format!("Failed to select row {row_id} from smtp2 table"))?
+            .with_context(|| format!("Failed to select row {row_id} from smtp2 table"))?
+    };
 
     if let Encryption::Asymmetric {
         ref mut encryption_pubkeys,
     } = queued_mail.encryption
     {
+        encryption_pubkeys.reserve(encryption_fingerprints.len());
+        let pk_version = context.map(|c| {
+            c.sql
+                .public_keys_version
+                .load(std::sync::atomic::Ordering::Acquire)
+        });
+        let mut stmt =
+            transaction.prepare_cached("SELECT public_key FROM public_keys WHERE fingerprint=?")?;
         for fingerprint in encryption_fingerprints {
-            let public_key_bytes: Option<Vec<u8>> = transaction
-                .query_row(
-                    "SELECT public_key FROM public_keys WHERE fingerprint=?",
-                    (fingerprint,),
-                    |row| {
-                        let bytes: Vec<u8> = row.get(0)?;
-                        Ok(bytes)
-                    },
-                )
+            if let (Some(ctx), Some(ver)) = (context, pk_version)
+                && let Some(cached) = ctx.public_key_cache.write().get_by_fingerprint(ver, &fingerprint)
+            {
+                encryption_pubkeys.push((*cached.key).clone());
+                continue;
+            }
+            let public_key_bytes: Option<Vec<u8>> = stmt
+                .query_row((&fingerprint,), |row| {
+                    let bytes: Vec<u8> = row.get(0)?;
+                    Ok(bytes)
+                })
                 .optional()
                 .context("Failed to select public key by fingerprint")?;
             if let Some(public_key_bytes) = public_key_bytes {
                 let public_key = SignedPublicKey::from_slice(&public_key_bytes)?;
+                if let (Some(ctx), Some(ver)) = (context, pk_version)
+                    && ctx
+                        .sql
+                        .public_keys_version
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        == ver
+                {
+                    let arc = std::sync::Arc::new(public_key.clone());
+                    let relays = crate::pgp::addresses_from_verified_public_key(&arc);
+                    let hash = *blake3::hash(&public_key_bytes).as_bytes();
+                    ctx.public_key_cache.write().insert_stored(
+                        ver,
+                        fingerprint,
+                        hash,
+                        None,
+                        arc,
+                        relays,
+                    );
+                }
                 encryption_pubkeys.push(public_key);
             }
         }
     }
 
     Ok(queued_mail)
+}
+
+/// Loads the queued mail from `smtp2` table and the list of recipients.
+#[cfg(test)]
+pub(crate) fn load_queued_mail(
+    transaction: &mut rusqlite::Transaction<'_>,
+    row_id: i64,
+) -> Result<QueuedMail> {
+    load_queued_mail_cached(None, transaction, row_id)
 }
 
 /// Returns true if SMTP queue is empty.

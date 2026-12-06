@@ -1003,11 +1003,10 @@ SELECT id, rfc724_mid, pre_rfc724_mid, timestamp, ?, 1 FROM msgs WHERE chat_id=?
         let intersection = context
             .sql
             .query_map_vec(
-                "SELECT y.chat_id, SUM(x.contact_id = y.contact_id)
+                "SELECT y.chat_id, COUNT(*)
                  FROM chats_contacts as x
-                 JOIN chats_contacts as y
+                 JOIN chats_contacts as y ON x.contact_id = y.contact_id
                  WHERE x.contact_id > 9
-                   AND y.contact_id > 9
                    AND x.add_timestamp >= x.remove_timestamp
                    AND y.add_timestamp >= y.remove_timestamp
                    AND x.chat_id=?
@@ -3103,28 +3102,17 @@ pub async fn get_chat_msgs_ext(
     let MessageListOptions { add_daymarker } = options;
     let process_row = |row: &rusqlite::Row| {
         Ok((
-            row.get::<_, i64>("timestamp")?,
-            row.get::<_, MsgId>("id")?,
-            false,
+            row.get::<_, i64>(1)?,
+            row.get::<_, MsgId>(0)?,
         ))
     };
     let process_rows = |rows: rusqlite::AndThenRows<_>| {
-        // It is faster to sort here rather than
-        // let sqlite execute an ORDER BY clause.
-        let mut sorted_rows = Vec::new();
-        for row in rows {
-            let (ts, curr_id, exclude_message): (i64, MsgId, bool) = row?;
-            if !exclude_message {
-                sorted_rows.push((ts, curr_id));
-            }
-        }
-        sorted_rows.sort_unstable();
-
         let mut ret = Vec::new();
         let mut last_day = 0;
         let cnv_to_local = gm2local_offset();
 
-        for (ts, curr_id) in sorted_rows {
+        for row in rows {
+            let (ts, curr_id): (i64, MsgId) = row?;
             if add_daymarker {
                 let curr_local_timestamp = ts + cnv_to_local;
                 let secs_in_day = 86400;
@@ -3144,10 +3132,11 @@ pub async fn get_chat_msgs_ext(
     let items = context
         .sql
         .query_map(
-            "SELECT m.id AS id, m.timestamp AS timestamp
+            "SELECT m.id, m.timestamp
                FROM msgs m
               WHERE m.chat_id=?
-                AND m.hidden=0;",
+                AND m.hidden=0
+              ORDER BY m.timestamp, m.id;",
             (chat_id,),
             process_row,
             process_rows,
@@ -3391,65 +3380,97 @@ pub async fn get_chat_media(
     msg_type2: Viewtype,
     msg_type3: Viewtype,
 ) -> Result<Vec<MsgId>> {
-    let list = if msg_type == Viewtype::Webxdc
+    let is_webxdc_only = msg_type == Viewtype::Webxdc
         && msg_type2 == Viewtype::Unknown
-        && msg_type3 == Viewtype::Unknown
-    {
-        context
-            .sql
-            .query_map_vec(
-                "SELECT id
-               FROM msgs
-              WHERE (1=? OR chat_id=?)
-                AND chat_id != ?
-                AND type = ?
-                AND hidden=0
-              ORDER BY max(timestamp, timestamp_rcvd), id;",
-                (
-                    chat_id.is_none(),
-                    chat_id.unwrap_or_else(|| ChatId::new(0)),
-                    ChatId::TRASH,
-                    Viewtype::Webxdc,
-                ),
-                |row| {
-                    let msg_id: MsgId = row.get(0)?;
-                    Ok(msg_id)
-                },
-            )
-            .await?
-    } else {
-        context
-            .sql
-            .query_map_vec(
-                "SELECT id
-               FROM msgs
-              WHERE (1=? OR chat_id=?)
-                AND chat_id != ?
-                AND type IN (?, ?, ?)
-                AND hidden=0
-              ORDER BY timestamp, id;",
-                (
-                    chat_id.is_none(),
-                    chat_id.unwrap_or_else(|| ChatId::new(0)),
-                    ChatId::TRASH,
-                    msg_type,
-                    if msg_type2 != Viewtype::Unknown {
-                        msg_type2
-                    } else {
-                        msg_type
-                    },
-                    if msg_type3 != Viewtype::Unknown {
-                        msg_type3
-                    } else {
-                        msg_type
-                    },
-                ),
-                |row| {
-                    let msg_id: MsgId = row.get(0)?;
-                    Ok(msg_id)
-                },
-            )
-            .await?
+        && msg_type3 == Viewtype::Unknown;
+
+    let list = match (is_webxdc_only, chat_id) {
+        (true, Some(chat_id)) => {
+            if chat_id == ChatId::TRASH {
+                return Ok(Vec::new());
+            }
+            context
+                .sql
+                .query_map_vec(
+                    "SELECT id
+                       FROM msgs
+                      WHERE chat_id = ?
+                        AND type = ?
+                        AND hidden = 0
+                      ORDER BY max(timestamp, timestamp_rcvd), id;",
+                    (chat_id, Viewtype::Webxdc),
+                    |row| row.get::<_, MsgId>(0).map_err(Into::into),
+                )
+                .await?
+        }
+        (true, None) => {
+            context
+                .sql
+                .query_map_vec(
+                    "SELECT id
+                       FROM msgs
+                      WHERE chat_id != ?
+                        AND type = ?
+                        AND hidden = 0
+                      ORDER BY max(timestamp, timestamp_rcvd), id;",
+                    (ChatId::TRASH, Viewtype::Webxdc),
+                    |row| row.get::<_, MsgId>(0).map_err(Into::into),
+                )
+                .await?
+        }
+        (false, Some(chat_id)) => {
+            if chat_id == ChatId::TRASH {
+                return Ok(Vec::new());
+            }
+            let t2 = if msg_type2 != Viewtype::Unknown {
+                msg_type2
+            } else {
+                msg_type
+            };
+            let t3 = if msg_type3 != Viewtype::Unknown {
+                msg_type3
+            } else {
+                msg_type
+            };
+            context
+                .sql
+                .query_map_vec(
+                    "SELECT id
+                       FROM msgs
+                      WHERE chat_id = ?
+                        AND hidden = 0
+                        AND type IN (?, ?, ?)
+                      ORDER BY timestamp, id;",
+                    (chat_id, msg_type, t2, t3),
+                    |row| row.get::<_, MsgId>(0).map_err(Into::into),
+                )
+                .await?
+        }
+        (false, None) => {
+            let t2 = if msg_type2 != Viewtype::Unknown {
+                msg_type2
+            } else {
+                msg_type
+            };
+            let t3 = if msg_type3 != Viewtype::Unknown {
+                msg_type3
+            } else {
+                msg_type
+            };
+            context
+                .sql
+                .query_map_vec(
+                    "SELECT id
+                       FROM msgs
+                      WHERE chat_id != ?
+                        AND hidden = 0
+                        AND type IN (?, ?, ?)
+                      ORDER BY timestamp, id;",
+                    (ChatId::TRASH, msg_type, t2, t3),
+                    |row| row.get::<_, MsgId>(0).map_err(Into::into),
+                )
+                .await?
+        }
     };
     Ok(list)
 }

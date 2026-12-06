@@ -393,6 +393,7 @@ pub fn symm_encrypt_message(
 /// or restored from some older version of the certificate.
 ///
 /// In case of ties, i.e. same timestamps, data from the new certificate is preferred.
+#[cfg(any(test, feature = "internals"))]
 pub fn merge_openpgp_certificates(
     old_certificate: SignedPublicKey,
     new_certificate: SignedPublicKey,
@@ -404,6 +405,18 @@ pub fn merge_openpgp_certificates(
         .verify_bindings()
         .context("Second key cannot be verified")?;
 
+    merge_openpgp_certificates_preverified(old_certificate, new_certificate)
+}
+
+/// Merges two OpenPGP certificates whose bindings have already been cryptographically verified.
+///
+/// Since `verify_bindings()` already verified all `direct_signatures` and `users` certifications
+/// against each certificate's primary key and we verify that both primary key imprints match,
+/// re-verifying every individual signature during selection is unnecessary.
+pub(crate) fn merge_openpgp_certificates_preverified(
+    old_certificate: SignedPublicKey,
+    new_certificate: SignedPublicKey,
+) -> Result<SignedPublicKey> {
     // Decompose certificates.
     let SignedPublicKey {
         primary_key: old_primary_key,
@@ -453,10 +466,10 @@ pub fn merge_openpgp_certificates(
     } = new_details;
 
     // Select at most one direct key signature, the newest one.
+    // All signatures in both certificates were already verified by `verify_bindings()`.
     let best_direct_key_signature: Option<Signature> = old_direct_signatures
         .into_iter()
         .chain(new_direct_signatures)
-        .filter(|x: &Signature| x.verify_key(&old_primary_key).is_ok())
         .max_by_key(|x: &Signature| x.created());
     let direct_signatures: Vec<Signature> = best_direct_key_signature.into_iter().collect();
 
@@ -471,14 +484,8 @@ pub fn merge_openpgp_certificates(
         .chain(new_users)
         .filter_map(|SignedUser { id, signatures }| {
             // Select the best signature for each User ID.
-            // If User ID has no valid signatures, it is filtered out.
             let best_user_signature: Option<Signature> = signatures
                 .into_iter()
-                .filter(|signature: &Signature| {
-                    signature
-                        .verify_certification(&old_primary_key, pgp::types::Tag::UserId, &id)
-                        .is_ok()
-                })
                 .max_by_key(|signature: &Signature| signature.created());
             best_user_signature.map(|signature| (id, signature))
         })
@@ -503,6 +510,30 @@ pub fn merge_openpgp_certificates(
     })
 }
 
+/// Returns relay addresses from an already-verified public key's direct key signature
+/// without re-running asymmetric signature verification.
+pub(crate) fn addresses_from_verified_public_key(
+    public_key: &SignedPublicKey,
+) -> Option<Vec<String>> {
+    for signature in &public_key.details.direct_signatures {
+        for notation in signature.notations() {
+            if notation.name == "relays@chatmail.at"
+                && let Ok(value) = str::from_utf8(&notation.value)
+            {
+                return Some(
+                    value
+                        .split(',')
+                        .filter(|s| may_be_valid_addr(s))
+                        .take(MAX_RELAYS)
+                        .map(|s| s.to_string())
+                        .collect(),
+                );
+            }
+        }
+    }
+    None
+}
+
 /// Returns relays addresses from the public key signature.
 ///
 /// Not more than [`MAX_RELAYS`] relays are returned for each key.
@@ -525,10 +556,10 @@ pub(crate) fn addresses_from_public_key(public_key: &SignedPublicKey) -> Option<
                 {
                     return Some(
                         value
-                            .split(",")
-                            .map(|s| s.to_string())
+                            .split(',')
                             .filter(|s| may_be_valid_addr(s))
                             .take(MAX_RELAYS)
+                            .map(|s| s.to_string())
                             .collect(),
                     );
                 }

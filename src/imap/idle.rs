@@ -53,9 +53,19 @@ impl Session {
 
         // we try to add additional relays right before going into IDLE mode,
         // because we are connected and don't have anything important to do.
-        tokio::task::spawn(crate::autorelay::maybe_add_additional_relays(
-            context.clone(),
-        ));
+        if context
+            .get_config_bool(crate::config::Config::Autorelay)
+            .await
+            .unwrap_or(false)
+            && !context
+                .get_config_bool(crate::config::Config::AutorelayFinished)
+                .await
+                .unwrap_or(true)
+        {
+            tokio::task::spawn(crate::autorelay::maybe_add_additional_relays(
+                context.clone(),
+            ));
+        }
 
         let mut handle = self.inner.idle();
         handle

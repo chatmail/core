@@ -76,8 +76,11 @@ impl Accounts {
         Accounts::open(events, dir, writable).await
     }
 
-    fn log_info(&self, file: &str, line: u32, msg: String) {
-        self.emit_event(EventType::Info(format!("{file}:{line}: {msg}")));
+    fn log_info_args(&self, file: &str, line: u32, args: std::fmt::Arguments<'_>) {
+        if !self.events.has_receivers() {
+            return;
+        }
+        self.emit_event(EventType::Info(format!("{file}:{line}: {args}")));
     }
 
     /// Ensures the accounts directory and config file exist.
@@ -363,7 +366,7 @@ impl Accounts {
     /// Notifies all accounts that the network may have become available.
     pub async fn maybe_network(&self) {
         for account in self.accounts.values() {
-            account.scheduler.maybe_network().await;
+            account.maybe_network().await;
         }
     }
 

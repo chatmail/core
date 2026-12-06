@@ -18,7 +18,7 @@ use crate::blob::BlobObject;
 use crate::chat::{Chat, ChatId};
 use crate::config::Config;
 use crate::constants;
-use crate::contact::{ContactId, import_public_key};
+use crate::contact::{ContactId, import_public_key, import_public_key_verified};
 use crate::context::Context;
 use crate::decrypt::{self, validate_detached_signature};
 use crate::dehtml::dehtml;
@@ -88,7 +88,7 @@ pub(crate) struct MimeMessage {
 
     /// The addresses for which there was a gossip header
     /// and their respective gossiped keys.
-    pub gossiped_keys: BTreeMap<String, SignedPublicKey>,
+    pub gossiped_keys: BTreeMap<String, std::sync::Arc<SignedPublicKey>>,
 
     /// Fingerprint of the key in the Autocrypt header.
     ///
@@ -350,9 +350,9 @@ impl MimeMessage {
         let decrypted_msg; // Decrypted signed OpenPGP message.
         let expected_sender_fingerprint: Option<String>;
 
-        let (mail, is_encrypted) = match Box::pin(decrypt::decrypt(context, &mail)).await {
-            Ok(Some((mut msg, expected_sender_fp))) => {
-                mail_raw = msg.as_data_vec().unwrap_or_default();
+        let (mail, is_encrypted) = match Box::pin(decrypt::decrypt_to_bytes(context, &mail)).await {
+            Ok(Some((decrypted_bytes, msg, expected_sender_fp))) => {
+                mail_raw = decrypted_bytes;
 
                 let decrypted_mail = mailparse::parse_mail(&mail_raw)?;
                 if std::env::var(crate::DCC_MIME_DEBUG).is_ok() {
@@ -400,15 +400,8 @@ impl MimeMessage {
         if from_is_not_self_addr {
             // See `get_all_addresses_from_header()` for why we take the last valid header.
             for val in aheader_values.iter().rev() {
-                autocrypt_header = match Aheader::from_str(val) {
-                    Ok(header) if addr_cmp(&header.addr, &from.addr) => Some(header),
-                    Ok(header) => {
-                        warn!(
-                            context,
-                            "Autocrypt header address {:?} is not {:?}.", header.addr, from.addr
-                        );
-                        continue;
-                    }
+                autocrypt_header = match Aheader::from_str_cached(context, val, Some(&from.addr)) {
+                    Ok(header) => Some(header),
                     Err(err) => {
                         warn!(context, "Failed to parse Autocrypt header: {:#}.", err);
                         continue;
@@ -420,22 +413,36 @@ impl MimeMessage {
 
         let autocrypt_fingerprint = if let Some(autocrypt_header) = &autocrypt_header {
             let fingerprint = autocrypt_header.public_key.dc_fingerprint().hex();
-            import_public_key(context, &autocrypt_header.public_key)
+            if !autocrypt_header.already_imported {
+                import_public_key_verified(
+                    context,
+                    &autocrypt_header.public_key,
+                    Some(autocrypt_header.raw_key_hash),
+                )
                 .await
                 .context("Failed to import public key from the Autocrypt header")?;
+            }
             Some(fingerprint)
         } else {
             None
         };
 
+        let mut public_keyring_fps: HashSet<String> = HashSet::new();
         let mut public_keyring = if from_is_not_self_addr {
             if let Some(autocrypt_header) = autocrypt_header {
-                vec![autocrypt_header.public_key]
+                if let Some(ref fp) = autocrypt_fingerprint {
+                    public_keyring_fps.insert(fp.clone());
+                }
+                vec![(*autocrypt_header.public_key).clone()]
             } else {
                 vec![]
             }
         } else {
-            key::load_self_public_keyring(context).await?
+            let self_keys = key::load_self_public_keyring(context).await?;
+            for k in &self_keys {
+                public_keyring_fps.insert(k.dc_fingerprint().hex());
+            }
+            self_keys
         };
 
         if let Some(signature) = match &decrypted_msg {
@@ -455,22 +462,15 @@ impl MimeMessage {
             for issuer_fingerprint in signature.issuer_fingerprint() {
                 let issuer_fingerprint =
                     crate::key::Fingerprint::from(issuer_fingerprint.clone()).hex();
-                if let Some(public_key_bytes) = context
-                    .sql
-                    .query_row_optional(
-                        "SELECT public_key
-                         FROM public_keys
-                         WHERE fingerprint=?",
-                        (&issuer_fingerprint,),
-                        |row| {
-                            let bytes: Vec<u8> = row.get(0)?;
-                            Ok(bytes)
-                        },
-                    )
-                    .await?
+                if !public_keyring_fps.insert(issuer_fingerprint.clone()) {
+                    // Key is already in `public_keyring` (e.g. from the Autocrypt header):
+                    // skip redundant DB query, key parse, and duplicate signature verification.
+                    continue;
+                }
+                if let Some(cached) =
+                    crate::key::load_public_key_cached(context, &issuer_fingerprint).await?
                 {
-                    let public_key = SignedPublicKey::from_slice(&public_key_bytes)?;
-                    public_keyring.push(public_key)
+                    public_keyring.push((*cached.key).clone());
                 }
             }
         }
@@ -2068,12 +2068,12 @@ fn remove_header(
 async fn parse_gossip_headers(
     context: &Context,
     gossip_headers: Vec<String>,
-) -> Result<BTreeMap<String, SignedPublicKey>> {
+) -> Result<BTreeMap<String, std::sync::Arc<SignedPublicKey>>> {
     // XXX split the parsing from the modification part
-    let mut gossiped_keys: BTreeMap<String, SignedPublicKey> = Default::default();
+    let mut gossiped_keys: BTreeMap<String, std::sync::Arc<SignedPublicKey>> = Default::default();
 
     for value in &gossip_headers {
-        let header = match Aheader::from_str(value) {
+        let header = match Aheader::from_str_cached(context, value, None) {
             Ok(header) => header,
             Err(err) => {
                 warn!(context, "Failed parsing Autocrypt-Gossip header: {}", err);
@@ -2081,9 +2081,11 @@ async fn parse_gossip_headers(
             }
         };
 
-        import_public_key(context, &header.public_key)
-            .await
-            .context("Failed to import Autocrypt-Gossip key")?;
+        if !header.already_imported {
+            import_public_key_verified(context, &header.public_key, Some(header.raw_key_hash))
+                .await
+                .context("Failed to import Autocrypt-Gossip key")?;
+        }
 
         gossiped_keys.insert(header.addr.to_lowercase(), header.public_key);
     }
@@ -2112,28 +2114,21 @@ pub(crate) struct DeliveryReport {
 
 pub(crate) fn parse_message_ids(ids: &str) -> Vec<String> {
     // take care with mailparse::msgidparse() that is pretty untolerant eg. wrt missing `<` or `>`
-    let mut msgids = Vec::new();
-    for id in ids.split_whitespace() {
-        let mut id = id.to_string();
-        if let Some(id_without_prefix) = id.strip_prefix('<') {
-            id = id_without_prefix.to_string();
-        };
-        if let Some(id_without_suffix) = id.strip_suffix('>') {
-            id = id_without_suffix.to_string();
-        };
-        if !id.is_empty() {
-            msgids.push(id);
-        }
-    }
-    msgids
+    ids.split_whitespace()
+        .map(|id| id.strip_prefix('<').unwrap_or(id))
+        .map(|id| id.strip_suffix('>').unwrap_or(id))
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 pub(crate) fn parse_message_id(ids: &str) -> Result<String> {
-    if let Some(id) = parse_message_ids(ids).first() {
-        Ok(id.to_string())
-    } else {
-        bail!("could not parse message_id: {ids}");
-    }
+    ids.split_whitespace()
+        .map(|id| id.strip_prefix('<').unwrap_or(id))
+        .map(|id| id.strip_suffix('>').unwrap_or(id))
+        .find(|id| !id.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| anyhow::anyhow!("could not parse message_id: {ids}"))
 }
 
 /// Returns whether the outer header value must be ignored if the message contains a signed (and
@@ -2371,21 +2366,21 @@ fn get_all_addresses_from_header(headers: &[MailHeader], header: &str) -> Vec<Si
     if let Some(header) = headers
         .iter()
         .rev()
-        .find(|h| h.get_key().to_lowercase() == header)
+        .find(|h| h.get_key_ref().eq_ignore_ascii_case(header))
         && let Ok(addrs) = mailparse::addrparse_header(header)
     {
         for addr in addrs.iter() {
             match addr {
                 mailparse::MailAddr::Single(info) => {
                     result.push(SingleInfo {
-                        addr: addr_normalize(&info.addr).to_lowercase(),
+                        addr: addr_normalize(&info.addr),
                         display_name: info.display_name.clone(),
                     });
                 }
                 mailparse::MailAddr::Group(infos) => {
                     for info in &infos.addrs {
                         result.push(SingleInfo {
-                            addr: addr_normalize(&info.addr).to_lowercase(),
+                            addr: addr_normalize(&info.addr),
                             display_name: info.display_name.clone(),
                         });
                     }

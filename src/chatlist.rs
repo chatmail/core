@@ -119,16 +119,18 @@ impl Chatlist {
             ($chat_id:expr) => {
                 concat!(
                     "
-(SELECT id FROM msgs WHERE
-    -- state=`OutDraft`.
-    state=19 AND hidden=1 AND chat_id=",
-                    $chat_id,
-                    " OR
-    -- `InFresh`...`OutDelivered` inclusive, except `OutDraft`.
-    state IN (10,13,16,20,24,26) AND hidden=0 AND chat_id=",
+(SELECT id FROM msgs WHERE id IN (
+    (SELECT id FROM msgs
+      WHERE state=19 AND hidden=1 AND chat_id=",
                     $chat_id,
                     "
-ORDER BY timestamp DESC, id DESC LIMIT 1)"
+      ORDER BY timestamp DESC, id DESC LIMIT 1),
+    (SELECT id FROM msgs
+      WHERE chat_id=",
+                    $chat_id,
+                    " AND hidden=0 AND state IN (10,13,16,20,24,26)
+      ORDER BY timestamp DESC, id DESC LIMIT 1)
+) ORDER BY timestamp DESC, id DESC LIMIT 1)"
                 )
             };
         }
@@ -289,11 +291,14 @@ ORDER BY timestamp DESC, id DESC LIMIT 1)"
             let msg_id: Option<MsgId> = context
                 .sql
                 .query_get_value(
-                    "SELECT id
-                   FROM msgs
-                  WHERE chat_id=?1
-                    AND (hidden=0 OR state=?2)
-                  ORDER BY timestamp DESC, id DESC LIMIT 1",
+                    "SELECT id FROM msgs WHERE id IN (
+                         (SELECT id FROM msgs
+                           WHERE chat_id=?1 AND hidden=0
+                           ORDER BY timestamp DESC, id DESC LIMIT 1),
+                         (SELECT id FROM msgs
+                           WHERE state=?2 AND hidden=1 AND chat_id=?1
+                           ORDER BY timestamp DESC, id DESC LIMIT 1)
+                     ) ORDER BY timestamp DESC, id DESC LIMIT 1",
                     (chat_id, MessageState::OutDraft),
                 )
                 .await
@@ -441,11 +446,14 @@ pub async fn get_last_message_for_chat(
     context
         .sql
         .query_get_value(
-            "SELECT id
-                FROM msgs
-                WHERE chat_id=?2
-                AND (hidden=0 OR state=?1)
-                ORDER BY timestamp DESC, id DESC LIMIT 1",
+            "SELECT id FROM msgs WHERE id IN (
+                 (SELECT id FROM msgs
+                   WHERE chat_id=?2 AND hidden=0
+                   ORDER BY timestamp DESC, id DESC LIMIT 1),
+                 (SELECT id FROM msgs
+                   WHERE state=?1 AND hidden=1 AND chat_id=?2
+                   ORDER BY timestamp DESC, id DESC LIMIT 1)
+             ) ORDER BY timestamp DESC, id DESC LIMIT 1",
             (MessageState::OutDraft, chat_id),
         )
         .await

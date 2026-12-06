@@ -34,19 +34,38 @@ impl VcardContact {
     }
 }
 
-fn escape(s: &str) -> String {
+fn push_escaped(out: &mut String, s: &str) {
     // https://www.rfc-editor.org/rfc/rfc6350.html#section-3.4
-    s
-        // backslash must be first!
-        .replace(r"\", r"\\")
-        .replace(',', r"\,")
-        .replace(';', r"\;")
-        .replace('\n', r"\n")
+    let mut last = 0;
+    for (i, b) in s.bytes().enumerate() {
+        let esc = match b {
+            b'\\' => r"\\",
+            b',' => r"\,",
+            b';' => r"\;",
+            b'\n' => r"\n",
+            _ => continue,
+        };
+        if let Some(chunk) = s.get(last..i) {
+            out.push_str(chunk);
+        }
+        out.push_str(esc);
+        last = i + 1;
+    }
+    if let Some(tail) = s.get(last..) {
+        out.push_str(tail);
+    }
+}
+
+#[cfg(test)]
+fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    push_escaped(&mut out, s);
+    out
 }
 
 fn unescape(s: &str) -> String {
     // https://www.rfc-editor.org/rfc/rfc6350.html#section-3.4
-    let mut out = String::new();
+    let mut out = String::with_capacity(s.len());
 
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
@@ -77,36 +96,47 @@ fn unescape(s: &str) -> String {
 ///
 /// Calling [`parse_vcard()`] on the returned result is a reverse operation.
 pub fn make_vcard(contacts: &[VcardContact]) -> String {
-    fn format_timestamp(c: &VcardContact) -> Option<String> {
-        let timestamp = *c.timestamp.as_ref().ok()?;
-        let datetime = DateTime::from_timestamp(timestamp, 0)?;
-        Some(datetime.format("%Y%m%dT%H%M%SZ").to_string())
-    }
+    use std::fmt::Write as _;
 
-    let mut res = "".to_string();
+    let estimated_cap: usize = contacts
+        .iter()
+        .map(|c| {
+            96 + c.addr.len()
+                + c.display_name().len()
+                + c.key.as_ref().map_or(0, |k| k.len() + 40)
+                + c.profile_image.as_ref().map_or(0, |p| p.len() + 40)
+                + c.biography.as_ref().map_or(0, |b| b.len() + 8)
+        })
+        .sum();
+    let mut res = String::with_capacity(estimated_cap);
     for c in contacts {
         // Mustn't contain ',', but it's easier to escape than to error out.
-        let addr = escape(&c.addr);
-        let display_name = escape(c.display_name());
-        res += &format!(
-            "BEGIN:VCARD\r\n\
-             VERSION:4.0\r\n\
-             EMAIL:{addr}\r\n\
-             FN:{display_name}\r\n"
-        );
+        res.push_str("BEGIN:VCARD\r\nVERSION:4.0\r\nEMAIL:");
+        push_escaped(&mut res, &c.addr);
+        res.push_str("\r\nFN:");
+        push_escaped(&mut res, c.display_name());
+        res.push_str("\r\n");
         if let Some(key) = &c.key {
-            res += &format!("KEY:data:application/pgp-keys;base64\\,{key}\r\n");
+            res.push_str("KEY:data:application/pgp-keys;base64\\,");
+            res.push_str(key);
+            res.push_str("\r\n");
         }
         if let Some(profile_image) = &c.profile_image {
-            res += &format!("PHOTO:data:image/jpeg;base64\\,{profile_image}\r\n");
+            res.push_str("PHOTO:data:image/jpeg;base64\\,");
+            res.push_str(profile_image);
+            res.push_str("\r\n");
         }
         if let Some(biography) = &c.biography {
-            res += &format!("NOTE:{}\r\n", escape(biography));
+            res.push_str("NOTE:");
+            push_escaped(&mut res, biography);
+            res.push_str("\r\n");
         }
-        if let Some(timestamp) = format_timestamp(c) {
-            res += &format!("REV:{timestamp}\r\n");
+        if let Ok(timestamp) = c.timestamp
+            && let Some(datetime) = DateTime::from_timestamp(timestamp, 0)
+        {
+            let _ = write!(res, "REV:{}\r\n", datetime.format("%Y%m%dT%H%M%SZ"));
         }
-        res += "END:VCARD\r\n";
+        res.push_str("END:VCARD\r\n");
     }
     res
 }

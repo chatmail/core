@@ -54,11 +54,18 @@ use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 mod wal_checkpoint;
 pub(crate) use wal_checkpoint::WalCheckpointStats;
 
+/// Connection stored in the pool along with its last known `PRAGMA query_only` mode.
+#[derive(Debug)]
+struct PoolEntry {
+    conn: Connection,
+    query_only: Option<bool>,
+}
+
 /// Inner connection pool.
 #[derive(Debug)]
 struct InnerPool {
     /// Available connections.
-    connections: parking_lot::Mutex<Vec<Connection>>,
+    connections: parking_lot::Mutex<Vec<PoolEntry>>,
 
     /// Counts the number of available connections.
     semaphore: Arc<Semaphore>,
@@ -77,9 +84,9 @@ impl InnerPool {
     /// Puts a connection into the pool.
     ///
     /// The connection could be new or returned back.
-    fn put(&self, connection: Connection) {
+    fn put(&self, entry: PoolEntry) {
         let mut connections = self.connections.lock();
-        connections.push(connection);
+        connections.push(entry);
         drop(connections);
     }
 
@@ -93,20 +100,22 @@ impl InnerPool {
     pub async fn get(self: Arc<Self>, query_only: bool) -> Result<PooledConnection> {
         if query_only {
             let permit = self.semaphore.clone().acquire_owned().await?;
-            let conn = {
+            let mut entry = {
                 let mut connections = self.connections.lock();
                 connections
                     .pop()
                     .context("Got a permit when there are no connections in the pool")?
             };
-            let conn = PooledConnection {
+            if entry.query_only != Some(true) {
+                entry.conn.pragma_update(None, "query_only", "1")?;
+                entry.query_only = Some(true);
+            }
+            Ok(PooledConnection {
                 pool: Arc::downgrade(&self),
-                conn: Some(conn),
+                entry: Some(entry),
                 _permit: permit,
                 _write_mutex_guard: None,
-            };
-            conn.pragma_update(None, "query_only", "1")?;
-            Ok(conn)
+            })
         } else {
             // We get write guard first to avoid taking a permit
             // and not using it, blocking a reader from getting a connection
@@ -116,20 +125,22 @@ impl InnerPool {
             // We may still have to wait for a connection
             // to be returned by some reader.
             let permit = self.semaphore.clone().acquire_owned().await?;
-            let conn = {
+            let mut entry = {
                 let mut connections = self.connections.lock();
                 connections.pop().context(
                     "Got a permit and write lock when there are no connections in the pool",
                 )?
             };
-            let conn = PooledConnection {
+            if entry.query_only != Some(false) {
+                entry.conn.pragma_update(None, "query_only", "0")?;
+                entry.query_only = Some(false);
+            }
+            Ok(PooledConnection {
                 pool: Arc::downgrade(&self),
-                conn: Some(conn),
+                entry: Some(entry),
                 _permit: permit,
                 _write_mutex_guard: Some(write_mutex_guard),
-            };
-            conn.pragma_update(None, "query_only", "0")?;
-            Ok(conn)
+            })
         }
     }
 }
@@ -140,7 +151,7 @@ pub struct PooledConnection {
     pool: Weak<InnerPool>,
 
     /// Only `None` right after moving the connection back to the pool.
-    conn: Option<Connection>,
+    entry: Option<PoolEntry>,
 
     /// Semaphore permit, dropped after returning the connection to the pool.
     _permit: OwnedSemaphorePermit,
@@ -155,9 +166,9 @@ impl Drop for PooledConnection {
     fn drop(&mut self) {
         // Put the connection back unless the pool is already dropped.
         if let Some(pool) = self.pool.upgrade()
-            && let Some(conn) = self.conn.take()
+            && let Some(entry) = self.entry.take()
         {
-            pool.put(conn);
+            pool.put(entry);
         }
     }
 }
@@ -166,13 +177,13 @@ impl Deref for PooledConnection {
     type Target = Connection;
 
     fn deref(&self) -> &Connection {
-        self.conn.as_ref().unwrap()
+        &self.entry.as_ref().unwrap().conn
     }
 }
 
 impl DerefMut for PooledConnection {
     fn deref_mut(&mut self) -> &mut Connection {
-        self.conn.as_mut().unwrap()
+        &mut self.entry.as_mut().unwrap().conn
     }
 }
 
@@ -187,8 +198,15 @@ impl Pool {
     /// Creates a new connection pool.
     pub fn new(connections: Vec<Connection>) -> Self {
         let semaphore = Arc::new(Semaphore::new(connections.len()));
+        let entries = connections
+            .into_iter()
+            .map(|conn| PoolEntry {
+                conn,
+                query_only: None,
+            })
+            .collect();
         let inner = Arc::new(InnerPool {
-            connections: parking_lot::Mutex::new(connections),
+            connections: parking_lot::Mutex::new(entries),
             semaphore,
             write_mutex: Default::default(),
         });

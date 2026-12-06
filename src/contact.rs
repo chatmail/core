@@ -35,7 +35,6 @@ use crate::log::{LogExt, warn};
 use crate::message::MessageState;
 use crate::mimeparser::AvatarAction;
 use crate::param::{Param, Params};
-use crate::pgp::{addresses_from_public_key, merge_openpgp_certificates};
 use crate::sync::{self, Sync::*};
 use crate::tools::{SystemTime, duration_to_str, get_abs_path, normalize_text, time, to_lowercase};
 use crate::{chat, chatlist_events, ensure_and_debug_assert, stock_str};
@@ -342,6 +341,7 @@ pub async fn make_vcard(context: &Context, contacts: &[ContactId]) -> Result<Str
 /// Imports public key into the public key store.
 ///
 /// They key may come from Autocrypt header,
+/// Imports a public key into the database, e.g. from an Autocrypt header,
 /// Autocrypt-Gossip header or a vCard.
 ///
 /// If the key with the same fingerprint already exists,
@@ -350,9 +350,30 @@ pub(crate) async fn import_public_key(
     context: &Context,
     public_key: &SignedPublicKey,
 ) -> Result<()> {
-    public_key
-        .verify_bindings()
-        .context("Attempt to import broken public key")?;
+    import_public_key_inner(context, public_key, false, None).await
+}
+
+/// Imports an already-verified public key (whose `verify_bindings()` already succeeded),
+/// optionally recording `raw_incoming_hash` in the context's public key cache.
+pub(crate) async fn import_public_key_verified(
+    context: &Context,
+    public_key: &SignedPublicKey,
+    raw_incoming_hash: Option<[u8; 32]>,
+) -> Result<()> {
+    import_public_key_inner(context, public_key, true, raw_incoming_hash).await
+}
+
+async fn import_public_key_inner(
+    context: &Context,
+    public_key: &SignedPublicKey,
+    already_verified: bool,
+    raw_incoming_hash: Option<[u8; 32]>,
+) -> Result<()> {
+    if !already_verified {
+        public_key
+            .verify_bindings()
+            .context("Attempt to import broken public key")?;
+    }
 
     let fingerprint = public_key.dc_fingerprint().hex();
 
@@ -361,8 +382,27 @@ pub(crate) async fn import_public_key(
         return Ok(());
     }
 
-    let merged_public_key;
-    let merged_public_key_ref = if let Some(public_key_bytes) = context
+    let new_bytes = public_key.to_bytes();
+    let new_bytes_hash = *blake3::hash(&new_bytes).as_bytes();
+    let version = context
+        .sql
+        .public_keys_version
+        .load(std::sync::atomic::Ordering::Acquire);
+
+    // Fast path: key matches what is already stored in `public_keys`.
+    {
+        let mut cache = context.public_key_cache.write();
+        if let Some(cached) = cache.get_by_fingerprint(version, &fingerprint)
+            && cached.stored_bytes_hash == new_bytes_hash
+        {
+            if let Some(raw_hash) = raw_incoming_hash {
+                cache.record_raw_alias(version, raw_hash, fingerprint, new_bytes_hash);
+            }
+            return Ok(());
+        }
+    }
+
+    let existing_bytes = context
         .sql
         .query_row_optional(
             "SELECT public_key
@@ -374,35 +414,74 @@ pub(crate) async fn import_public_key(
                 Ok(bytes)
             },
         )
-        .await?
-    {
-        let old_public_key = SignedPublicKey::from_slice(&public_key_bytes)?;
+        .await?;
 
-        // Order of merge_openpgp_certificates() arguments is important.
-        // Second argument is the new key, it is preferred in case of ties,
-        // i.e. same signature timestamps.
-        merged_public_key = merge_openpgp_certificates(old_public_key, public_key.clone())
+    let (final_key, final_bytes, needs_write) = if let Some(old_bytes) = existing_bytes {
+        if old_bytes == new_bytes {
+            // Byte-for-byte identical to the normalized key already in DB:
+            // skip deserializing old key, merging, and acquiring the SQLite write lock.
+            (std::sync::Arc::new(public_key.clone()), old_bytes, false)
+        } else {
+            let old_public_key = SignedPublicKey::from_slice(&old_bytes)?;
+            // Order of merge_openpgp_certificates() arguments is important.
+            // Second argument is the new key, it is preferred in case of ties,
+            // i.e. same signature timestamps.
+            // Both keys were verified (`old_public_key` at import time, `public_key` above).
+            let merged = crate::pgp::merge_openpgp_certificates_preverified(
+                old_public_key,
+                public_key.clone(),
+            )
             .context("Failed to merge public keys")?;
-        &merged_public_key
+            let merged_bytes = merged.to_bytes();
+            let changed = merged_bytes != old_bytes;
+            (std::sync::Arc::new(merged), merged_bytes, changed)
+        }
     } else {
-        public_key
+        (std::sync::Arc::new(public_key.clone()), new_bytes, true)
     };
 
-    let inserted = context
+    let final_hash = *blake3::hash(&final_bytes).as_bytes();
+    if needs_write {
+        let fp_ref = fingerprint.clone();
+        let bytes_for_db = final_bytes;
+        // Use `call_write` directly so we don't bump `public_keys_version` and evict
+        // unrelated cached keys; we update `public_key_cache` for this fingerprint below.
+        let inserted = context
+            .sql
+            .call_write(move |conn| {
+                let mut stmt = conn.prepare_cached(
+                    "INSERT INTO public_keys (fingerprint, public_key)
+                     VALUES (?, ?)
+                     ON CONFLICT (fingerprint)
+                     DO UPDATE SET public_key=excluded.public_key
+                        WHERE public_key!=excluded.public_key",
+                )?;
+                let n = stmt.execute((&fp_ref, &bytes_for_db))?;
+                Ok(n)
+            })
+            .await?;
+        if inserted > 0 {
+            info!(
+                context,
+                "Saved key with fingerprint {fingerprint} from the Autocrypt header"
+            );
+        }
+    }
+
+    let relays = crate::pgp::addresses_from_verified_public_key(&final_key);
+    if context
         .sql
-        .execute(
-            "INSERT INTO public_keys (fingerprint, public_key)
-             VALUES (?, ?)
-             ON CONFLICT (fingerprint)
-             DO UPDATE SET public_key=excluded.public_key
-                WHERE public_key!=excluded.public_key",
-            (&fingerprint, merged_public_key_ref.to_bytes()),
-        )
-        .await?;
-    if inserted > 0 {
-        info!(
-            context,
-            "Saved key with fingerprint {fingerprint} from the Autocrypt header"
+        .public_keys_version
+        .load(std::sync::atomic::Ordering::Acquire)
+        == version
+    {
+        context.public_key_cache.write().insert_stored(
+            version,
+            fingerprint,
+            final_hash,
+            raw_incoming_hash,
+            final_key,
+            relays,
         );
     }
 
@@ -997,11 +1076,12 @@ impl Contact {
         );
         ensure!(origin != Origin::Unknown, "Missing valid origin");
 
-        if context.is_configured().await? && context.is_self_addr(addr).await? {
+        let is_configured = context.is_configured().await?;
+        if is_configured && context.is_self_addr(addr).await? {
             return Ok((ContactId::SELF, sth_modified));
         }
 
-        if !fingerprint.is_empty() && context.is_configured().await? {
+        if !fingerprint.is_empty() && is_configured {
             let fingerprint_self = self_fingerprint(context)
                 .await
                 .context("self_fingerprint")?;
@@ -1037,29 +1117,101 @@ impl Contact {
             Origin::ManuallyCreated | Origin::AddressBook | Origin::UnhandledQrScan
         );
 
+        // Fast read-only check before acquiring the SQLite write lock: if the contact
+        // already exists and needs no updates, avoid write-lock contention and WAL commits.
+        let existing_row: Option<(u32, String, String, Origin, String)> = if fingerprint.is_empty() {
+            context
+                .sql
+                .query_row_optional(
+                    "SELECT id, name, addr, origin, authname
+                     FROM contacts
+                     WHERE fingerprint='' AND addr=?1 COLLATE NOCASE",
+                    (addr,),
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
+                )
+                .await?
+        } else {
+            context
+                .sql
+                .query_row_optional(
+                    "SELECT id, name, addr, origin, authname
+                     FROM contacts
+                     WHERE fingerprint=?1",
+                    (fingerprint,),
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
+                )
+                .await?
+        };
+        if let Some((id, row_name, row_addr, row_origin, row_authname)) = existing_row {
+            let update_name = manual && name != row_name;
+            let update_authname = !manual
+                && name != row_authname
+                && !name.is_empty()
+                && (origin >= row_origin
+                    || origin == Origin::IncomingUnknownFrom
+                    || row_authname.is_empty());
+            let need_update_addr = origin >= row_origin && addr != row_addr;
+            if !(update_name || update_authname || need_update_addr || origin > row_origin) {
+                return Ok((ContactId::new(id), Modifier::None));
+            }
+        }
+
         let mut update_addr = false;
 
         let row_id = context
             .sql
             .transaction(|transaction| {
-                let row = transaction
-                    .query_row(
-                        "SELECT id, name, addr, origin, authname
-                         FROM contacts
-                         WHERE fingerprint=?1 AND
-                         (?1<>'' OR addr=?2 COLLATE NOCASE)",
-                        (fingerprint, addr),
-                        |row| {
-                            let row_id: u32 = row.get(0)?;
-                            let row_name: String = row.get(1)?;
-                            let row_addr: String = row.get(2)?;
-                            let row_origin: Origin = row.get(3)?;
-                            let row_authname: String = row.get(4)?;
-
-                            Ok((row_id, row_name, row_addr, row_origin, row_authname))
-                        },
-                    )
-                    .optional()?;
+                let row = if fingerprint.is_empty() {
+                    transaction
+                        .prepare_cached(
+                            "SELECT id, name, addr, origin, authname
+                             FROM contacts
+                             WHERE fingerprint='' AND addr=?1 COLLATE NOCASE",
+                        )?
+                        .query_row((addr,), |row| {
+                            Ok((
+                                row.get::<_, u32>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, Origin>(3)?,
+                                row.get::<_, String>(4)?,
+                            ))
+                        })
+                        .optional()?
+                } else {
+                    transaction
+                        .prepare_cached(
+                            "SELECT id, name, addr, origin, authname
+                             FROM contacts
+                             WHERE fingerprint=?1",
+                        )?
+                        .query_row((fingerprint,), |row| {
+                            Ok((
+                                row.get::<_, u32>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, Origin>(3)?,
+                                row.get::<_, String>(4)?,
+                            ))
+                        })
+                        .optional()?
+                };
 
                 let row_id;
                 if let Some((id, row_name, row_addr, row_origin, row_authname)) = row {
@@ -1173,31 +1325,106 @@ VALUES (?, ?, ?, ?, ?, ?)
     /// Returns the number of modified contacts.
     #[expect(clippy::arithmetic_side_effects)]
     pub async fn add_address_book(context: &Context, addr_book: &str) -> Result<usize> {
-        let mut modify_cnt = 0;
+        let cached_transports = context.cached_transports().await?;
+        let self_addrs = &cached_transports.addrs_newest_first;
 
+        let mut entries = Vec::new();
         for (name, addr) in split_address_book(addr_book) {
             let (name, addr) = sanitize_name_and_addr(name, addr);
             match ContactAddress::new(&addr) {
                 Ok(addr) => {
-                    match Contact::add_or_lookup(context, &name, &addr, Origin::AddressBook).await {
-                        Ok((_, modified)) => {
-                            if modified != Modifier::None {
-                                modify_cnt += 1
-                            }
-                        }
-                        Err(err) => {
-                            warn!(
-                                context,
-                                "Failed to add address {} from address book: {}", addr, err
-                            );
-                        }
+                    if self_addrs
+                        .iter()
+                        .any(|a| deltachat_contact_tools::addr_cmp(&addr, a))
+                    {
+                        continue;
                     }
+                    let name = sanitize_name(&name);
+                    entries.push((name, addr));
                 }
                 Err(err) => {
                     warn!(context, "{:#}.", err);
                 }
             }
         }
+
+        if entries.is_empty() {
+            return Ok(0);
+        }
+
+        let origin = Origin::AddressBook;
+        let modify_cnt = context
+            .sql
+            .transaction(|transaction| {
+                let mut select_stmt = transaction.prepare_cached(
+                    "SELECT id, name, addr, origin, authname
+                     FROM contacts
+                     WHERE fingerprint='' AND addr=?1 COLLATE NOCASE",
+                )?;
+                let mut update_stmt = transaction.prepare_cached(
+                    "UPDATE contacts SET name=?, name_normalized=?, addr=?, origin=?, authname=? WHERE id=?",
+                )?;
+                let mut insert_stmt = transaction.prepare_cached(
+                    "INSERT INTO contacts (name, name_normalized, addr, fingerprint, origin, authname)
+                     VALUES (?, ?, ?, '', ?, '')",
+                )?;
+
+                let mut modify_cnt = 0usize;
+                for (name, addr) in entries {
+                    let row = select_stmt
+                        .query_row((&addr,), |row| {
+                            Ok((
+                                row.get::<_, u32>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, Origin>(3)?,
+                                row.get::<_, String>(4)?,
+                            ))
+                        })
+                        .optional()?;
+
+                    if let Some((row_id, row_name, row_addr, row_origin, row_authname)) = row {
+                        let update_name = name != row_name;
+                        let update_addr = origin >= row_origin && addr.as_ref() != row_addr;
+                        if update_name || update_addr || origin > row_origin {
+                            let new_name = if update_name { &name } else { &row_name };
+                            let norm_source = if !new_name.is_empty() {
+                                new_name
+                            } else {
+                                &row_authname
+                            };
+                            update_stmt.execute((
+                                new_name,
+                                normalize_text(norm_source),
+                                if update_addr {
+                                    addr.as_ref()
+                                } else {
+                                    row_addr.as_str()
+                                },
+                                if origin > row_origin {
+                                    origin
+                                } else {
+                                    row_origin
+                                },
+                                &row_authname,
+                                row_id,
+                            ))?;
+                            if update_name {
+                                update_chat_names(context, transaction, ContactId::new(row_id))?;
+                            }
+                            modify_cnt += 1;
+                        }
+                    } else {
+                        insert_stmt.execute((&name, normalize_text(&name), &addr, origin))?;
+                        let row_id = u32::try_from(transaction.last_insert_rowid())?;
+                        info!(context, "Added contact id={row_id} addr={addr}.");
+                        modify_cnt += 1;
+                    }
+                }
+                Ok(modify_cnt)
+            })
+            .await?;
+
         if modify_cnt > 0 {
             context.emit_event(EventType::ContactsChanged(None));
         }
@@ -1563,25 +1790,9 @@ WHERE addr=?
         }
 
         if let Some(fingerprint) = &self.fingerprint {
-            if let Some(public_key_bytes) = context
-                .sql
-                .query_row_optional(
-                    "SELECT public_key
-                     FROM public_keys
-                     WHERE fingerprint=?",
-                    (fingerprint,),
-                    |row| {
-                        let bytes: Vec<u8> = row.get(0)?;
-                        Ok(bytes)
-                    },
-                )
+            Ok(crate::key::load_public_key_cached(context, fingerprint)
                 .await?
-            {
-                let public_key = SignedPublicKey::from_slice(&public_key_bytes)?;
-                Ok(Some(public_key))
-            } else {
-                Ok(None)
-            }
+                .map(|cached| (*cached.key).clone()))
         } else {
             Ok(None)
         }
@@ -1589,10 +1800,14 @@ WHERE addr=?
 
     /// Returns a list of relay addresses for the contact if it is distributed in the public key.
     pub(crate) async fn relay_addresses(&self, context: &Context) -> Result<Option<Vec<String>>> {
-        if let Some(public_key) = self.public_key(context).await?
-            && let Some(relay_addrs) = addresses_from_public_key(&public_key)
-        {
-            Ok(Some(relay_addrs))
+        if self.id == ContactId::SELF {
+            let public_key = load_self_public_key(context).await?;
+            return Ok(crate::pgp::addresses_from_verified_public_key(&public_key));
+        }
+        if let Some(fingerprint) = &self.fingerprint {
+            Ok(crate::key::load_public_key_cached(context, fingerprint)
+                .await?
+                .and_then(|cached| cached.relays))
         } else {
             Ok(None)
         }
@@ -1678,7 +1893,7 @@ WHERE addr=?
     pub async fn get_or_gen_color(&self, context: &Context) -> Result<u32> {
         let mut fpr = self.fingerprint();
         if fpr.is_none() && self.id == ContactId::SELF {
-            fpr = Some(load_self_public_key(context).await?.dc_fingerprint());
+            fpr = Some(self_fingerprint(context).await?.parse()?);
         }
         Ok(get_color(self.id == ContactId::SELF, &self.addr, &fpr))
     }
@@ -1696,7 +1911,18 @@ WHERE addr=?
             // We don't need to check if we have our own key.
             return Ok(true);
         }
-        Ok(self.public_key(context).await?.is_some())
+        let Some(fingerprint) = &self.fingerprint else {
+            return Ok(false);
+        };
+        Ok(context
+            .sql
+            .query_row_optional(
+                "SELECT 1 FROM public_keys WHERE fingerprint=?",
+                (fingerprint,),
+                |_| Ok(()),
+            )
+            .await?
+            .is_some())
     }
 
     /// Returns the number of real (i.e. non-special) contacts in the database.
@@ -2025,28 +2251,68 @@ impl RecentlySeenLoop {
                  WHERE last_seen > ?",
                 (now_ts - SEEN_RECENTLY_SECONDS,),
                 |row| {
-                    let contact_id: ContactId = row.get("id")?;
-                    let last_seen: i64 = row.get("last_seen")?;
+                    let contact_id: ContactId = row.get(0)?;
+                    let last_seen: i64 = row.get(1)?;
                     Ok((Reverse(last_seen + SEEN_RECENTLY_SECONDS), contact_id))
                 },
             )
             .await
             .unwrap_or_default();
 
+        // Track the latest scheduled expiry per contact to skip stale duplicate entries
+        // pushed during rapid conversations without extra wakeups or DB/UI churn.
+        let mut latest_expiry: std::collections::HashMap<ContactId, i64> = unseen_queue
+            .iter()
+            .map(|&(Reverse(ts), cid)| (cid, ts))
+            .collect();
+
         loop {
+            // Discard stale entries whose expiry has been superseded by a newer message.
+            let next_entry = loop {
+                match unseen_queue.peek() {
+                    Some(&(Reverse(ts), cid)) => {
+                        if latest_expiry.get(&cid).copied() != Some(ts) {
+                            unseen_queue.pop();
+                            continue;
+                        }
+                        break Some((ts, cid));
+                    }
+                    None => break None,
+                }
+            };
+
+            let Some((timestamp, contact_id)) = next_entry else {
+                // No contacts currently recently seen: sleep indefinitely until an interrupt
+                // instead of waking up on a periodic timer.
+                match interrupt.recv().await {
+                    Ok(RecentlySeenInterrupt {
+                        contact_id,
+                        timestamp,
+                    }) => {
+                        if contact_id != ContactId::UNDEFINED {
+                            let expiry = timestamp + SEEN_RECENTLY_SECONDS;
+                            let entry = latest_expiry.entry(contact_id).or_insert(i64::MIN);
+                            if expiry > *entry {
+                                *entry = expiry;
+                                unseen_queue.push((Reverse(expiry), contact_id));
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        warn!(
+                            context,
+                            "Error receiving an interruption in recently seen loop: {}", err
+                        );
+                        return;
+                    }
+                }
+                continue;
+            };
+
             let now = SystemTime::now();
-            let (until, contact_id) =
-                if let Some((Reverse(timestamp), contact_id)) = unseen_queue.peek() {
-                    (
-                        UNIX_EPOCH
-                            + Duration::from_secs((*timestamp).try_into().unwrap_or(u64::MAX))
-                            + Duration::from_secs(1),
-                        Some(contact_id),
-                    )
-                } else {
-                    // Sleep for 24 hours.
-                    (now + Duration::from_secs(86400), None)
-                };
+            let until = UNIX_EPOCH
+                + Duration::from_secs(timestamp.try_into().unwrap_or(u64::MAX))
+                + Duration::from_secs(1);
 
             if let Ok(duration) = until.duration_since(now) {
                 info!(
@@ -2058,14 +2324,14 @@ impl RecentlySeenLoop {
                 match timeout(duration, interrupt.recv()).await {
                     Err(_) => {
                         // Timeout, notify about contact.
-                        if let Some(contact_id) = contact_id {
-                            context.emit_event(EventType::ContactsChanged(Some(*contact_id)));
+                        unseen_queue.pop();
+                        if latest_expiry.get(&contact_id).copied() == Some(timestamp) {
+                            latest_expiry.remove(&contact_id);
+                            context.emit_event(EventType::ContactsChanged(Some(contact_id)));
                             chatlist_events::emit_chatlist_item_changed_for_contact_chat(
-                                &context,
-                                *contact_id,
+                                &context, contact_id,
                             )
                             .await;
-                            unseen_queue.pop();
                         }
                     }
                     Ok(Err(err)) => {
@@ -2083,8 +2349,12 @@ impl RecentlySeenLoop {
                     })) => {
                         // Received an interrupt.
                         if contact_id != ContactId::UNDEFINED {
-                            unseen_queue
-                                .push((Reverse(timestamp + SEEN_RECENTLY_SECONDS), contact_id));
+                            let expiry = timestamp + SEEN_RECENTLY_SECONDS;
+                            let entry = latest_expiry.entry(contact_id).or_insert(i64::MIN);
+                            if expiry > *entry {
+                                *entry = expiry;
+                                unseen_queue.push((Reverse(expiry), contact_id));
+                            }
                         }
                     }
                 }
@@ -2095,15 +2365,15 @@ impl RecentlySeenLoop {
                 );
 
                 // Event is already in the past.
-                if let Some(contact_id) = contact_id {
-                    context.emit_event(EventType::ContactsChanged(Some(*contact_id)));
+                unseen_queue.pop();
+                if latest_expiry.get(&contact_id).copied() == Some(timestamp) {
+                    latest_expiry.remove(&contact_id);
+                    context.emit_event(EventType::ContactsChanged(Some(contact_id)));
                     chatlist_events::emit_chatlist_item_changed_for_contact_chat(
-                        &context,
-                        *contact_id,
+                        &context, contact_id,
                     )
                     .await;
                 }
-                unseen_queue.pop();
             }
         }
     }

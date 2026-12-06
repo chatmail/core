@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
@@ -256,6 +256,17 @@ pub struct InnerContext {
     /// This causes [`Context::wait_next_msgs`] to wake up.
     pub(crate) new_msgs_notify: Notify,
 
+    /// Notify when connectivity / background work state changes.
+    ///
+    /// Used by `wait_for_work_done` to avoid timer polling loops.
+    pub(crate) connectivity_notify: Notify,
+
+    /// Generation counter for scheduling idle Iroh endpoint shutdowns.
+    pub(crate) iroh_idle_generation: AtomicU64,
+
+    /// Most recently matched broadcast channel `ChatId` for fast-path symmetric decryption.
+    pub(crate) last_broadcast_chat_id: AtomicU32,
+
     /// Whether IO should be restarted after the current fetch cycle completed.
     ///
     /// Set when a fetched transport sync message modified the transports.
@@ -319,6 +330,12 @@ pub struct InnerContext {
     ///
     /// Mutex is also held while generating the key to avoid generating the key twice.
     pub(crate) self_public_key: Mutex<Option<SignedPublicKey>>,
+
+    /// Cached self secret keyring (default key first), versioned against `sql.keypairs_version`.
+    pub(crate) self_secret_keyring: parking_lot::RwLock<crate::key::SelfSecretKeyringCache>,
+
+    /// Bounded cache of verified peer OpenPGP public keys and pre-extracted relay lists.
+    pub(crate) public_key_cache: parking_lot::RwLock<crate::key::PublicKeyCache>,
 
     /// `Connectivity` values for the relays, unordered. Used to compute the aggregate connectivity,
     /// see [`Context::get_connectivity()`].
@@ -488,6 +505,9 @@ impl Context {
             ratelimit: RwLock::new(Ratelimit::new(Duration::new(3, 0), 3.0)), // Allow at least 1 message every second + a burst of 3.
             quota: RwLock::new(BTreeMap::new()),
             new_msgs_notify,
+            connectivity_notify: Notify::new(),
+            iroh_idle_generation: AtomicU64::new(0),
+            last_broadcast_chat_id: AtomicU32::new(0),
             restart_io_after_fetch: AtomicBool::new(false),
             server_id: RwLock::new(None),
             metadata: RwLock::new(BTreeMap::new()),
@@ -500,6 +520,8 @@ impl Context {
             iroh: Arc::new(RwLock::new(None)),
             self_fingerprint: OnceLock::new(),
             self_public_key: Mutex::new(None),
+            self_secret_keyring: parking_lot::RwLock::new(Default::default()),
+            public_key_cache: parking_lot::RwLock::new(Default::default()),
             connectivities: parking_lot::Mutex::new(Vec::new()),
             next_keyupdate_check: AtomicI64::new(0),
         };
@@ -524,6 +546,7 @@ impl Context {
         // until the notifications process finishes.
         // Now, some configs may have changed, so, we need to invalidate the cache.
         self.sql.config_cache.write().await.clear();
+        self.sql.invalidate_all_caches();
 
         self.scheduler.start(self).await;
     }

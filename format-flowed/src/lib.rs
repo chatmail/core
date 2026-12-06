@@ -113,7 +113,7 @@ pub fn format_flowed_quote(text: &str) -> String {
 /// Signature separator line is not processed here, it is assumed to
 /// be stripped beforehand.
 pub fn unformat_flowed(text: &str, delsp: bool) -> String {
-    let mut result = String::new();
+    let mut result = String::with_capacity(text.len());
     let mut skip_newline = true;
 
     for line in text.split('\n') {

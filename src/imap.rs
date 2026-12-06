@@ -315,9 +315,8 @@ impl Imap {
         info!(context, "Connecting to IMAP server.");
         self.connectivity.set_connecting(context);
 
-        self.conn_last_try = tools::Time::now();
         const BACKOFF_MIN_MS: u64 = 2000;
-        const BACKOFF_MAX_MS: u64 = 80_000;
+        const BACKOFF_MAX_MS: u64 = 300_000;
         self.conn_backoff_ms = min(self.conn_backoff_ms, BACKOFF_MAX_MS / 2);
         self.conn_backoff_ms = self.conn_backoff_ms.saturating_add(rand::random_range(
             (self.conn_backoff_ms / 2)..=self.conn_backoff_ms,
@@ -327,6 +326,7 @@ impl Imap {
         let login_params = prioritize_server_login_params(&context.sql, &self.lp, "imap").await?;
         if login_params.is_empty() {
             // Count one connection attempt so we don't busy loop.
+            self.conn_last_try = tools::Time::now();
             self.ratelimit.send();
         }
 
@@ -419,6 +419,7 @@ impl Imap {
                         "IMAP-LOGIN as {}",
                         lp.user
                     )));
+                    self.conn_last_try = tools::Time::now();
                     self.connectivity.set_preparing(context);
                     info!(context, "Successfully logged into IMAP server.");
                     return Ok(session);
@@ -431,6 +432,9 @@ impl Imap {
             }
         }
 
+        // Record failure timestamp AFTER all connection attempts finish,
+        // so slow timeouts (up to 60s+) still observe the backoff pause instead of retrying immediately.
+        self.conn_last_try = tools::Time::now();
         Err(first_login_error
             .or(first_connection_error)
             .unwrap_or_else(|| format_err!("No IMAP connection candidates provided")))
@@ -932,6 +936,14 @@ impl Session {
             return Ok(());
         }
 
+        let has_markseen = context
+            .sql
+            .exists("SELECT COUNT(*) FROM imap_markseen", ())
+            .await?;
+        if !has_markseen {
+            return Ok(());
+        }
+
         context
             .sql
             .execute(
@@ -1043,6 +1055,7 @@ impl Session {
             let mut uid_msgs = HashMap::with_capacity(request_uids.len());
 
             let mut count = 0;
+            let mut received_any = false;
             for &request_uid in &request_uids {
                 // Check if FETCH response is already in `uid_msgs`.
                 let mut fetch_response = uid_msgs.remove(&request_uid);
@@ -1128,12 +1141,7 @@ impl Session {
                     "Passing message UID {} to receive_imf().", request_uid
                 );
                 let res = receive_imf_inner(context, rfc724_mid, body, is_seen).await;
-                crate::sql::update_transport_last_rcvd_timestamp(context, transport_id)
-                    .await
-                    .context(format!(
-                        "Failed to update last_rcvd_timestamp of transport {}",
-                        transport_id
-                    ))?;
+                received_any = true;
 
                 // If there was an error receiving the message, show a device message:
                 let received_msg = match res {
@@ -1154,6 +1162,15 @@ impl Session {
                 received_msgs_channel
                     .send((request_uid, received_msg))
                     .await?;
+            }
+
+            if received_any {
+                crate::sql::update_transport_last_rcvd_timestamp(context, transport_id)
+                    .await
+                    .context(format!(
+                        "Failed to update last_rcvd_timestamp of transport {}",
+                        transport_id
+                    ))?;
             }
 
             // If we don't process the whole response, IMAP client is left in a broken state where
@@ -1601,21 +1618,27 @@ pub(crate) async fn prefetch_should_download(
 /// the given Message-ID to `imap_markseen` table.
 pub(crate) async fn markseen_on_imap_table(context: &Context, message_id: &str) -> Result<()> {
     let sql = &context.sql;
-    sql.transaction(|tx| insert_imap_markseen(tx, message_id))
+    let inserted = sql
+        .transaction(|tx| insert_imap_markseen(tx, message_id))
         .await?;
-    context.scheduler.interrupt_inbox().await;
+    if inserted > 0 {
+        context.scheduler.interrupt_inbox().await;
+    }
 
     Ok(())
 }
 
 /// Like [`markseen_on_imap_table`], but leaves interrupting the inbox loop to the caller.
-pub(crate) fn insert_imap_markseen(tx: &rusqlite::Transaction, message_id: &str) -> Result<()> {
-    tx.execute(
+pub(crate) fn insert_imap_markseen(
+    tx: &rusqlite::Transaction,
+    message_id: &str,
+) -> Result<usize> {
+    let inserted = tx.execute(
         "INSERT OR IGNORE INTO imap_markseen (id)
          SELECT id FROM imap WHERE rfc724_mid=?",
         (message_id,),
     )?;
-    Ok(())
+    Ok(inserted)
 }
 
 /// uid_next is the next unique identifier value from the last time we fetched a folder

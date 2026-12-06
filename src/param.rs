@@ -291,12 +291,17 @@ impl fmt::Display for Params {
             if i > 0 {
                 writeln!(f)?;
             }
-            write!(
-                f,
-                "{}={}",
-                *key as u8 as char,
-                value.split('\n').collect::<Vec<&str>>().join("\n\n")
-            )?;
+            write!(f, "{}=", *key as u8 as char)?;
+            if !value.contains('\n') {
+                f.write_str(value)?;
+            } else {
+                for (j, part) in value.split('\n').enumerate() {
+                    if j > 0 {
+                        f.write_str("\n\n")?;
+                    }
+                    f.write_str(part)?;
+                }
+            }
         }
         Ok(())
     }
@@ -315,8 +320,7 @@ impl str::FromStr for Params {
         let mut lines = s.split('\n').peekable();
 
         while let Some(line) = lines.next() {
-            if let [key, value] = line.splitn(2, '=').collect::<Vec<_>>()[..] {
-                let key = key.to_string();
+            if let Some((key, value)) = line.split_once('=') {
                 let mut value = value.to_string();
                 while let Some(s) = lines.peek() {
                     if !s.is_empty() {
@@ -440,19 +444,19 @@ impl Params {
 
     /// Set the given parameter to the passed in `i32`.
     pub fn set_int(&mut self, key: Param, value: i32) -> &mut Self {
-        self.set(key, format!("{value}"));
+        self.inner.insert(key, value.to_string());
         self
     }
 
     /// Set the given parameter to the passed in `i64`.
     pub fn set_i64(&mut self, key: Param, value: i64) -> &mut Self {
-        self.set(key, value.to_string());
+        self.inner.insert(key, value.to_string());
         self
     }
 
     /// Set the given parameter to the passed in `f64` .
     pub fn set_float(&mut self, key: Param, value: f64) -> &mut Self {
-        self.set(key, format!("{value}"));
+        self.inner.insert(key, value.to_string());
         self
     }
 

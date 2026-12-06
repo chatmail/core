@@ -1,12 +1,16 @@
 //! # Key-value configuration management.
 
+use std::collections::HashMap;
 use std::env;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::{Arc, LazyLock};
+use std::sync::atomic::Ordering;
 
 use anyhow::{Context as _, Result, ensure};
 use base64::Engine as _;
 use deltachat_contact_tools::{addr_cmp, sanitize_single_line};
+use rusqlite::OptionalExtension as _;
 use serde::{Deserialize, Serialize};
 use strum::{EnumProperty, IntoEnumIterator};
 use strum_macros::{AsRefStr, Display, EnumIter, EnumString};
@@ -503,9 +507,18 @@ impl Context {
 
     /// Get a config key value. Returns `None` if no value is set.
     pub(crate) async fn get_config_opt(&self, key: Config) -> Result<Option<String>> {
-        let env_key = format!("DELTACHAT_{}", key.as_ref().to_uppercase());
-        if let Ok(value) = env::var(env_key) {
-            return Ok(Some(value));
+        static DELTACHAT_ENV_OVERRIDES: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+            env::vars()
+                .filter_map(|(k, v)| {
+                    k.strip_prefix("DELTACHAT_")
+                        .map(|suffix| (suffix.to_ascii_lowercase(), v))
+                })
+                .collect()
+        });
+        if !DELTACHAT_ENV_OVERRIDES.is_empty()
+            && let Some(value) = DELTACHAT_ENV_OVERRIDES.get(key.as_ref())
+        {
+            return Ok(Some(value.clone()));
         }
 
         let value = match key {
@@ -813,30 +826,59 @@ pub(crate) fn bool_from_config(config: Option<&str>) -> bool {
 
 // Separate impl block for self address handling
 impl Context {
+    /// Returns cached transport addresses (newest first) and primary address (lowest id).
+    pub(crate) async fn cached_transports(&self) -> Result<crate::sql::CachedTransports> {
+        let version = self.sql.transports_version.load(Ordering::Acquire);
+        if let Some((cached_ver, ref cached)) = *self.sql.transports_cache.read()
+            && cached_ver == version
+        {
+            return Ok(cached.clone());
+        }
+
+        let query_only = true;
+        let (addrs, primary_addr) = self
+            .sql
+            .transaction_ext(query_only, |transaction| {
+                let addrs = transport_addrs(transaction)?;
+                let primary_addr: Option<String> = transaction
+                    .prepare_cached("SELECT addr FROM transports ORDER BY id LIMIT 1")?
+                    .query_row((), |row| row.get(0))
+                    .optional()?;
+                Ok((addrs, primary_addr))
+            })
+            .await?;
+
+        let cached = crate::sql::CachedTransports {
+            addrs_newest_first: Arc::new(addrs),
+            primary_addr,
+        };
+        let mut guard = self.sql.transports_cache.write();
+        if self.sql.transports_version.load(Ordering::Acquire) == version {
+            *guard = Some((version, cached.clone()));
+        }
+        Ok(cached)
+    }
+
     /// Determine whether the specified addr maps to the/a self addr.
     /// Returns `false` if no addresses are configured.
     pub(crate) async fn is_self_addr(&self, addr: &str) -> Result<bool> {
-        Ok(self
-            .get_self_addrs()
-            .await?
+        let cached = self.cached_transports().await?;
+        Ok(cached
+            .addrs_newest_first
             .iter()
             .any(|a| addr_cmp(addr, a)))
     }
 
     /// Returns all self addresses, newest first.
     pub(crate) async fn get_self_addrs(&self) -> Result<Vec<String>> {
-        let query_only = true;
-        self.sql
-            .transaction_ext(query_only, |transaction| transport_addrs(transaction))
-            .await
+        let cached = self.cached_transports().await?;
+        Ok((*cached.addrs_newest_first).clone())
     }
 
     /// Returns address of the first transport.
     pub async fn get_primary_self_addr(&self) -> Result<String> {
-        self.sql
-            .query_get_value("SELECT addr FROM transports ORDER BY id LIMIT 1", ())
-            .await?
-            .context("No self addr configured")
+        let cached = self.cached_transports().await?;
+        cached.primary_addr.context("No self addr configured")
     }
 }
 

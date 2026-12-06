@@ -152,8 +152,13 @@ pub(crate) struct ConnectivityStore(Arc<parking_lot::Mutex<DetailedConnectivity>
 impl ConnectivityStore {
     fn set(&self, context: &Context, v: DetailedConnectivity) {
         {
-            *self.0.lock() = v;
+            let mut lock = self.0.lock();
+            if *lock == v {
+                return;
+            }
+            *lock = v;
         }
+        context.connectivity_notify.notify_waiters();
         context.emit_event(EventType::ConnectivityChanged);
     }
 
@@ -212,6 +217,7 @@ pub(crate) fn maybe_network_lost(context: &Context, stores: Vec<ConnectivityStor
             *connectivity_lock = DetailedConnectivity::Error("Connection lost".to_string());
         }
     }
+    context.connectivity_notify.notify_waiters();
     context.emit_event(EventType::ConnectivityChanged);
 }
 
@@ -403,7 +409,7 @@ impl Context {
         for (transport_id, transport_addr) in transports {
             let domain = &deltachat_contact_tools::EmailAddress::new(&transport_addr)
                 .map_or(transport_addr.clone(), |email| email.domain);
-            let domain_escaped = escaper::encode_minimal(domain);
+            let domain_escaped = crate::plaintext::encode_minimal_html(domain);
 
             ret += "<li class=\"transport\">";
             let folders = folders_states
@@ -415,7 +421,7 @@ impl Context {
                 ret += " <b>";
                 ret += &*domain_escaped;
                 ret += ":</b> ";
-                ret += &*escaper::encode_minimal(&detailed.to_string_imap(self));
+                ret += &crate::plaintext::encode_minimal_html(&detailed.to_string_imap(self));
                 ret += "<br />";
             }
 
@@ -428,7 +434,7 @@ impl Context {
                     // If not supported by the provider,
                     // just skip the "quota" section.
                     if !matches!(e, crate::quota::Error::NotSupportedByProvider) {
-                        ret += &format!("Quota: {}", &*escaper::encode_minimal(&e.to_string()));
+                        ret += &format!("Quota: {}", crate::plaintext::encode_minimal_html(&e.to_string()));
                     }
                 }
                 Ok(quota) => {
@@ -448,7 +454,7 @@ impl Context {
                                 if quota.len() > 1 && !root_name.is_empty() {
                                     ret += &format!(
                                         "<b>{}:</b> ",
-                                        &*escaper::encode_minimal(root_name)
+                                        crate::plaintext::encode_minimal_html(root_name)
                                     );
                                 } else {
                                     info!(
@@ -467,7 +473,7 @@ impl Context {
                                     Atom(resource_name) => {
                                         format!(
                                             "<b>{}:</b> {}",
-                                            &*escaper::encode_minimal(resource_name),
+                                            crate::plaintext::encode_minimal_html(resource_name),
                                             part_of_total_used
                                         )
                                     }
@@ -522,7 +528,7 @@ impl Context {
         let detailed = smtp.get_detailed();
         ret += &*detailed.to_icon();
         ret += " ";
-        ret += &*escaper::encode_minimal(&detailed.to_string_smtp(self));
+        ret += &crate::plaintext::encode_minimal_html(&detailed.to_string_smtp(self));
         ret += "</li></ul>";
 
         // =============================================================================================
@@ -563,20 +569,14 @@ impl Context {
     /// Waits until background work is finished,
     /// checking the outgoing message queue only if `include_smtp` is set.
     pub(crate) async fn wait_for_work_done(&self, include_smtp: bool) {
-        // Ideally we could wait for connectivity change events,
-        // but sleep loop is good enough.
-
-        // First 100 ms sleep in chunks of 10 ms.
-        for _ in 0..10 {
+        loop {
+            let notified = self.connectivity_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if self.work_done(include_smtp).await {
-                break;
+                return;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-
-        // If we are not finished in 100 ms, keep waking up every 100 ms.
-        while !self.work_done(include_smtp).await {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            notified.await;
         }
     }
 }

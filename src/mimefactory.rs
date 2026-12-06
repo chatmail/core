@@ -32,7 +32,7 @@ use crate::message::{Message, MsgId, Viewtype};
 use crate::mimeparser::SystemMessage;
 use crate::param::Param;
 use crate::peer_channels::{create_iroh_header, get_iroh_topic_for_msg};
-use crate::pgp::{SeipdVersion, addresses_from_public_key, pubkey_supports_seipdv2, relay_addrs};
+use crate::pgp::{SeipdVersion, pubkey_supports_seipdv2, relay_addrs};
 use crate::simplify::escape_message_footer_marks;
 use crate::smtp::queue::{
     Encryption as QueuedEncryption, QueuedMail, SideEffects as QueueSideEffects, ToBeQueuedMail,
@@ -601,11 +601,48 @@ impl MimeFactory {
                         let mut past_member_timestamps = Vec::new();
                         let mut past_member_fingerprints = Vec::new();
 
+                        let pk_version = context
+                            .sql
+                            .public_keys_version
+                            .load(std::sync::atomic::Ordering::Acquire);
+                        let is_symm = should_encrypt_symmetrically(&msg, &chat);
+
                         for row in rows {
                             let (authname, addr, fingerprint, id, add_timestamp, remove_timestamp, public_key_bytes_opt) = row?;
 
-                            let public_key_opt = if let Some(public_key_bytes) = &public_key_bytes_opt {
-                                Some(SignedPublicKey::from_slice(public_key_bytes)?)
+                            let cached_key_opt = if let Some(public_key_bytes) = &public_key_bytes_opt {
+                                let cached = if !fingerprint.is_empty() {
+                                    context
+                                        .public_key_cache
+                                        .write()
+                                        .get_by_fingerprint(pk_version, &fingerprint)
+                                } else {
+                                    None
+                                };
+                                if let Some(cached) = cached {
+                                    Some((cached.key, cached.relays))
+                                } else {
+                                    let pk = std::sync::Arc::new(SignedPublicKey::from_slice(public_key_bytes)?);
+                                    let relays = crate::pgp::addresses_from_verified_public_key(&pk);
+                                    if !fingerprint.is_empty()
+                                        && context
+                                            .sql
+                                            .public_keys_version
+                                            .load(std::sync::atomic::Ordering::Acquire)
+                                            == pk_version
+                                    {
+                                        let hash = *blake3::hash(public_key_bytes).as_bytes();
+                                        context.public_key_cache.write().insert_stored(
+                                            pk_version,
+                                            fingerprint.clone(),
+                                            hash,
+                                            None,
+                                            std::sync::Arc::clone(&pk),
+                                            relays.clone(),
+                                        );
+                                    }
+                                    Some((pk, relays))
+                                }
                             } else {
                                 None
                             };
@@ -620,11 +657,12 @@ impl MimeFactory {
                                 false => "".to_string(),
                             };
                             if add_timestamp >= remove_timestamp {
-                                let relays = if let Some(public_key) = public_key_opt {
-                                    let addrs = addresses_from_public_key(&public_key);
-                                    keys.push((addr.clone(), public_key));
+                                let relays = if let Some((public_key, addrs)) = cached_key_opt {
+                                    if !is_symm {
+                                        keys.push((addr.clone(), (*public_key).clone()));
+                                    }
                                     addrs
-                                } else if id != ContactId::SELF && !should_encrypt_symmetrically(&msg, &chat) {
+                                } else if id != ContactId::SELF && !is_symm {
                                     missing_key_addresses.insert(addr.clone());
                                     if is_encrypted {
                                         warn!(context, "Missing key for {addr}");
@@ -660,11 +698,12 @@ impl MimeFactory {
                                 if !recipients_contain_addr(&past_members, &addr) {
                                     if let Some(email_to_remove) = email_to_remove
                                         && email_to_remove == addr {
-                                            let relays = if let Some(public_key) = public_key_opt {
-                                                let addrs = addresses_from_public_key(&public_key);
-                                                keys.push((addr.clone(), public_key));
+                                            let relays = if let Some((public_key, addrs)) = cached_key_opt {
+                                                if !is_symm {
+                                                    keys.push((addr.clone(), (*public_key).clone()));
+                                                }
                                                 addrs
-                                            } else if id != ContactId::SELF && !should_encrypt_symmetrically(&msg, &chat)  {
+                                            } else if id != ContactId::SELF && !is_symm {
                                                 missing_key_addresses.insert(addr.clone());
                                                 if is_encrypted {
                                                     warn!(context, "Missing key for {addr}");

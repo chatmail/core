@@ -2,6 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
@@ -45,6 +47,13 @@ mod pool;
 
 use pool::{Pool, WalCheckpointStats};
 
+/// Cached transport addresses (newest first) and primary address (lowest id).
+#[derive(Debug, Clone)]
+pub(crate) struct CachedTransports {
+    pub(crate) addrs_newest_first: Arc<Vec<String>>,
+    pub(crate) primary_addr: Option<String>,
+}
+
 /// A wrapper around the underlying Sqlite3 object.
 #[derive(Debug)]
 pub struct Sql {
@@ -60,6 +69,21 @@ pub struct Sql {
 
     /// Cache of `config` table.
     pub(crate) config_cache: RwLock<HashMap<String, Option<String>>>,
+
+    /// Version counter incremented whenever `config` is mutated or invalidated.
+    config_version: AtomicU64,
+
+    /// Version counter incremented whenever `public_keys` is modified outside `import_public_key`.
+    pub(crate) public_keys_version: AtomicU64,
+
+    /// Version counter incremented whenever `keypairs` is modified.
+    pub(crate) keypairs_version: AtomicU64,
+
+    /// Version counter incremented whenever `transports` is modified.
+    pub(crate) transports_version: AtomicU64,
+
+    /// Cached snapshot of `transports` table addresses, tagged with `transports_version`.
+    pub(crate) transports_cache: parking_lot::RwLock<Option<(u64, CachedTransports)>>,
 }
 
 impl Sql {
@@ -70,7 +94,36 @@ impl Sql {
             pool: Default::default(),
             is_encrypted: Default::default(),
             config_cache: Default::default(),
+            config_version: AtomicU64::new(0),
+            public_keys_version: AtomicU64::new(0),
+            keypairs_version: AtomicU64::new(0),
+            transports_version: AtomicU64::new(0),
+            transports_cache: parking_lot::RwLock::new(None),
         }
+    }
+
+    /// Invalidates cached transport addresses.
+    pub(crate) fn invalidate_transports(&self) {
+        self.transports_version.fetch_add(1, Ordering::Release);
+        *self.transports_cache.write() = None;
+    }
+
+    /// Invalidates cached secret keypairs.
+    pub(crate) fn invalidate_keypairs(&self) {
+        self.keypairs_version.fetch_add(1, Ordering::Release);
+    }
+
+    /// Invalidates cached peer public keys.
+    pub(crate) fn invalidate_public_keys(&self) {
+        self.public_keys_version.fetch_add(1, Ordering::Release);
+    }
+
+    /// Invalidates all table-backed caches (e.g. after migrations, backup import, or iOS start_io).
+    pub(crate) fn invalidate_all_caches(&self) {
+        self.config_version.fetch_add(1, Ordering::Release);
+        self.invalidate_public_keys();
+        self.invalidate_keypairs();
+        self.invalidate_transports();
     }
 
     /// Tests SQLCipher passphrase.
@@ -90,6 +143,7 @@ impl Sql {
 
         // Test that the key is correct using a single connection.
         let connection = Connection::open(&self.dbfile)?;
+        connection.pragma_update(None, "cipher_memory_security", "OFF")?;
         if !passphrase.is_empty() {
             connection
                 .pragma_update(None, "key", &passphrase)
@@ -131,45 +185,52 @@ impl Sql {
         // values from there. And clear it immediately so as not to forget in case of errors.
         let mut config_cache = self.config_cache.write().await;
         config_cache.clear();
+        self.invalidate_all_caches();
 
         let query_only = false;
-        self.call(query_only, move |conn| {
-            // Check that backup passphrase is correct before resetting our database.
-            conn.execute("ATTACH DATABASE ? AS backup KEY ?", (path_str, passphrase))
-                .context("failed to attach backup database")?;
-            let res = conn
-                .query_row("SELECT count(*) FROM sqlite_master", [], |_row| Ok(()))
-                .context("backup passphrase is not correct");
+        let res = self
+            .call(query_only, move |conn| {
+                // Check that backup passphrase is correct before resetting our database.
+                conn.execute("ATTACH DATABASE ? AS backup KEY ?", (path_str, passphrase))
+                    .context("failed to attach backup database")?;
+                let res = conn
+                    .query_row("SELECT count(*) FROM sqlite_master", [], |_row| Ok(()))
+                    .context("backup passphrase is not correct");
 
-            // Reset the database without reopening it. We don't want to reopen the database because we
-            // don't have main database passphrase at this point.
-            // See <https://sqlite.org/c3ref/c_dbconfig_enable_fkey.html> for documentation.
-            // Without resetting import may fail due to existing tables.
-            res.and_then(|_| {
-                conn.set_db_config(DbConfig::SQLITE_DBCONFIG_RESET_DATABASE, true)
-                    .context("failed to set SQLITE_DBCONFIG_RESET_DATABASE")
-            })
-            .and_then(|_| {
-                conn.execute("VACUUM", [])
-                    .context("failed to vacuum the database")
-            })
-            .and(
-                conn.set_db_config(DbConfig::SQLITE_DBCONFIG_RESET_DATABASE, false)
-                    .context("failed to unset SQLITE_DBCONFIG_RESET_DATABASE"),
-            )
-            .and_then(|_| {
-                conn.query_row("SELECT sqlcipher_export('main', 'backup')", [], |_row| {
-                    Ok(())
+                // Reset the database without reopening it. We don't want to reopen the database because we
+                // don't have main database passphrase at this point.
+                // See <https://sqlite.org/c3ref/c_dbconfig_enable_fkey.html> for documentation.
+                // Without resetting import may fail due to existing tables.
+                res.and_then(|_| {
+                    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_RESET_DATABASE, true)
+                        .context("failed to set SQLITE_DBCONFIG_RESET_DATABASE")
                 })
-                .context("failed to import from attached backup database")
+                .and_then(|_| {
+                    conn.execute("VACUUM", [])
+                        .context("failed to vacuum the database")
+                })
+                .and(
+                    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_RESET_DATABASE, false)
+                        .context("failed to unset SQLITE_DBCONFIG_RESET_DATABASE"),
+                )
+                .and_then(|_| {
+                    conn.query_row("SELECT sqlcipher_export('main', 'backup')", [], |_row| {
+                        Ok(())
+                    })
+                    .context("failed to import from attached backup database")
+                })
+                .and(
+                    conn.execute("DETACH DATABASE backup", [])
+                        .context("failed to detach backup database"),
+                )?;
+                Ok(())
             })
-            .and(
-                conn.execute("DETACH DATABASE backup", [])
-                    .context("failed to detach backup database"),
-            )?;
-            Ok(())
-        })
-        .await
+            .await;
+        // Re-invalidate after import finishes so concurrent readers that ran during
+        // `sqlcipher_export` cannot leave stale pre-import snapshots cached.
+        config_cache.clear();
+        self.invalidate_all_caches();
+        res
     }
 
     const N_DB_CONNECTIONS: usize = 3;
@@ -320,20 +381,50 @@ impl Sql {
         query: &str,
         params: impl rusqlite::Params + Send,
     ) -> Result<usize> {
-        self.call_write(move |conn| {
-            let res = conn.execute(query, params)?;
-            Ok(res)
-        })
-        .await
+        let touches_public_keys = query.contains("public_keys");
+        let touches_keypairs = query.contains("keypairs");
+        let touches_transports = query.contains("transports");
+        let res = self
+            .call_write(move |conn| {
+                let mut stmt = conn.prepare_cached(query)?;
+                let res = stmt.execute(params)?;
+                Ok(res)
+            })
+            .await?;
+        if touches_public_keys {
+            self.invalidate_public_keys();
+        }
+        if touches_keypairs {
+            self.invalidate_keypairs();
+        }
+        if touches_transports {
+            self.invalidate_transports();
+        }
+        Ok(res)
     }
 
     /// Executes the given query, returning the last inserted row ID.
     pub async fn insert(&self, query: &str, params: impl rusqlite::Params + Send) -> Result<i64> {
-        self.call_write(move |conn| {
-            conn.execute(query, params)?;
-            Ok(conn.last_insert_rowid())
-        })
-        .await
+        let touches_public_keys = query.contains("public_keys");
+        let touches_keypairs = query.contains("keypairs");
+        let touches_transports = query.contains("transports");
+        let res = self
+            .call_write(move |conn| {
+                let mut stmt = conn.prepare_cached(query)?;
+                stmt.execute(params)?;
+                Ok(conn.last_insert_rowid())
+            })
+            .await?;
+        if touches_public_keys {
+            self.invalidate_public_keys();
+        }
+        if touches_keypairs {
+            self.invalidate_keypairs();
+        }
+        if touches_transports {
+            self.invalidate_transports();
+        }
+        Ok(res)
     }
 
     /// Prepares and executes the statement and maps a function over the resulting rows.
@@ -353,7 +444,7 @@ impl Sql {
     {
         let query_only = true;
         self.call(query_only, move |conn| {
-            let mut stmt = conn.prepare(sql)?;
+            let mut stmt = conn.prepare_cached(sql)?;
             let res = stmt.query_and_then(params, f)?;
             g(res)
         })
@@ -422,7 +513,8 @@ impl Sql {
     {
         let query_only = true;
         self.call(query_only, move |conn| {
-            let res = conn.query_row(query, params, f)?;
+            let mut stmt = conn.prepare_cached(query)?;
+            let res = stmt.query_row(params, f)?;
             Ok(res)
         })
         .await
@@ -527,7 +619,8 @@ impl Sql {
     {
         let query_only = true;
         self.call(query_only, move |conn| {
-            match conn.query_row(sql.as_ref(), params, f) {
+            let mut stmt = conn.prepare_cached(sql)?;
+            match stmt.query_row(params, f) {
                 Ok(res) => Ok(Some(res)),
                 Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
                 Err(err) => Err(err.into()),
@@ -567,6 +660,7 @@ impl Sql {
                 .await?;
         }
         lock.insert(key.to_string(), value.map(|s| s.to_string()));
+        self.config_version.fetch_add(1, Ordering::Release);
         drop(lock);
 
         Ok(())
@@ -575,6 +669,7 @@ impl Sql {
     /// Get configuration options from the database.
     pub async fn get_raw_config(&self, key: &str) -> Result<Option<String>> {
         let lock = self.config_cache.read().await;
+        let version = self.config_version.load(Ordering::Acquire);
         let cached = lock.get(key).cloned();
         drop(lock);
 
@@ -582,12 +677,19 @@ impl Sql {
             return Ok(c);
         }
 
-        let mut lock = self.config_cache.write().await;
         let value = self
             .query_get_value("SELECT value FROM config WHERE keyname=?", (key,))
             .await
             .context(format!("failed to fetch raw config: {key}"))?;
-        lock.insert(key.to_string(), value.clone());
+        let mut lock = self.config_cache.write().await;
+        if self.config_version.load(Ordering::Acquire) == version {
+            let stored = lock
+                .entry(key.to_string())
+                .or_insert_with(|| value.clone())
+                .clone();
+            drop(lock);
+            return Ok(stored);
+        }
         drop(lock);
 
         Ok(value)
@@ -596,6 +698,7 @@ impl Sql {
     /// Removes the `key`'s value from the cache.
     pub(crate) async fn uncache_raw_config(&self, key: &str) {
         let mut lock = self.config_cache.write().await;
+        self.config_version.fetch_add(1, Ordering::Release);
         lock.remove(key);
     }
 
@@ -723,6 +826,10 @@ fn new_connection(path: &Path, passphrase: &str) -> Result<Connection> {
     conn.pragma_update(None, "journal_mode", "WAL".to_string())?;
     // Default synchronous=FULL is much slower. NORMAL is sufficient for WAL mode.
     conn.pragma_update(None, "synchronous", "NORMAL".to_string())?;
+    // Truncate oversized WAL files automatically on checkpoint (8 MiB cap).
+    conn.pragma_update(None, "journal_size_limit", 8_388_608i64)?;
+    // Cache frequently executed prepared statements to eliminate repeated SQL parsing/planning.
+    conn.set_prepared_statement_cache_capacity(128);
 
     // Disable double-quoted string literals misfeature.
     // <https://sqlite.org/quirks.html#double_quoted_string_literals_are_accepted>
@@ -900,6 +1007,18 @@ pub async fn housekeeping(context: &Context) -> Result<()> {
     remove_old_pending_reactions(context)
         .await
         .context("Failed to remove old pending reactions")
+        .log_err(context)
+        .ok();
+
+    // Update SQLite query planner statistics (STAT4) so indexes are chosen accurately.
+    context
+        .sql
+        .call_write(|conn| {
+            conn.execute_batch("PRAGMA optimize;")?;
+            Ok(())
+        })
+        .await
+        .context("Failed to run PRAGMA optimize")
         .log_err(context)
         .ok();
 
