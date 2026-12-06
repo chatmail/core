@@ -1185,7 +1185,7 @@ pub async fn cmdline(context: Context, line: &str, chat_id: &mut ChatId) -> Resu
         }
         "createqrsvg" => {
             ensure!(!arg1.is_empty(), "Argument <qr-content> missing.");
-            let svg = create_qr_svg(arg1)?;
+            let svg = create_qr_svg(&context, arg1).await?;
             let file = dirs::home_dir().unwrap_or_default().join("qr.svg");
             fs::write(&file, svg).await?;
             println!("{file:#?} written.");

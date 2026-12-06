@@ -2077,8 +2077,9 @@ impl CommandApi {
     }
 
     /// Renders the given text as a QR code SVG image.
-    async fn create_qr_svg(&self, text: String) -> Result<String> {
-        create_qr_svg(&text)
+    async fn create_qr_svg(&self, account_id: u32, text: String) -> Result<String> {
+        let ctx = self.get_context(account_id).await?;
+        create_qr_svg(&ctx, &text).await
     }
 
     /// Gets a backup from a remote provider.
