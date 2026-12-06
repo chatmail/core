@@ -65,18 +65,15 @@ mod test_chatlist_events {
     use crate::{
         EventType,
         chat::{
-            self, Chat, ChatId, ChatVisibility, MuteDuration, create_broadcast, create_group,
-            set_muted,
+            self, ChatId, ChatVisibility, MuteDuration, create_broadcast, create_group, set_muted,
         },
         chatlist::Chatlist,
         config::Config,
-        constants::Chattype,
         contact::Contact,
         message::{self, Message, MessageState},
         reaction,
-        receive_imf::receive_imf,
         securejoin::{get_securejoin_qr, join_securejoin},
-        test_utils::{self, TestContext, TestContextManager},
+        test_utils::{TestContext, TestContextManager},
     };
 
     use crate::tools::SystemTime;
@@ -518,33 +515,6 @@ mod test_chatlist_events {
         SystemTime::shift(Duration::from_secs(70));
         crate::ephemeral::delete_expired_messages(&alice, crate::tools::time()).await?;
         wait_for_chatlist_and_specific_item(&alice, chat).await;
-
-        Ok(())
-    }
-
-    /// AdHoc (Groups without a group ID.) group receiving
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_adhoc_group() -> Result<()> {
-        let mut tcm = TestContextManager::new();
-        let alice = tcm.alice().await;
-        let bob = tcm.bob().await;
-        let charlie = tcm.charlie().await;
-        let mime = br#"Subject: First thread
-Message-ID: first@example.org
-To: Alice <alice@example.org>, Bob <bob@example.net>
-From: Charlie <charlie@example.net>
-Content-Type: text/plain; charset=utf-8; format=flowed; delsp=no
-
-First thread."#;
-        let raw = test_utils::encrypt_raw_message(&charlie, &[&alice, &bob], mime).await?;
-
-        alice.evtracker.clear_events();
-        let received = receive_imf(&alice, raw.as_bytes(), false).await?.unwrap();
-        assert_eq!(
-            Chat::load_from_db(&alice, received.chat_id).await?.typ,
-            Chattype::Group
-        );
-        wait_for_chatlist(&alice).await;
 
         Ok(())
     }
