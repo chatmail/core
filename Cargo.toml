@@ -34,6 +34,59 @@ opt-level = "z"
 codegen-units = 1
 strip = true
 
+# Override `opt-level = "z"` for CPU-intensive cryptography, compression, and image crates
+# so inner loops are optimized for speed rather than code size.
+[profile.release.package.aes]
+opt-level = 3
+[profile.release.package.aes-gcm]
+opt-level = 3
+[profile.release.package.aes-kw]
+opt-level = 3
+[profile.release.package.blake3]
+opt-level = 3
+[profile.release.package.brotli]
+opt-level = 3
+[profile.release.package.brotli-decompressor]
+opt-level = 3
+[profile.release.package.curve25519-dalek]
+opt-level = 3
+[profile.release.package.ed25519-dalek]
+opt-level = 3
+[profile.release.package.flate2]
+opt-level = 3
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.keccak]
+opt-level = 3
+[profile.release.package.miniz_oxide]
+opt-level = 3
+[profile.release.package.ml-dsa]
+opt-level = 3
+[profile.release.package.ml-kem]
+opt-level = 3
+[profile.release.package.num-bigint-dig]
+opt-level = 3
+[profile.release.package.ocb3]
+opt-level = 3
+[profile.release.package.pgp]
+opt-level = 3
+[profile.release.package.rsa]
+opt-level = 3
+[profile.release.package.sha-1]
+opt-level = 3
+[profile.release.package.sha1]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.sha3]
+opt-level = 3
+[profile.release.package.slh-dsa]
+opt-level = 3
+[profile.release.package.x25519-dalek]
+opt-level = 3
+[profile.release.package.zlib-rs]
+opt-level = 3
+
 [dependencies]
 deltachat_derive = { path = "./deltachat_derive" }
 deltachat-contact-tools = { workspace = true }
