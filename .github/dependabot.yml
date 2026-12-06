@@ -7,6 +7,11 @@ updates:
     commit-message:
       prefix: "chore(cargo)"
     open-pull-requests-limit: 50
+    ignore:
+      # Do not update `libc` crate.
+      # It was pinned in commit 6b31f9cb231b99bbeff16e44b6ff57373c046f9a to avoid breaking iOS build.
+      # This can be removed once libc is updated to version >=0.2.190
+      - dependency-name: "libc"
     cooldown:
       default-days: 7
 
