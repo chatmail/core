@@ -922,12 +922,6 @@ impl MimeMessage {
             }
         }
 
-        if self.is_forwarded {
-            for part in &mut self.parts {
-                part.param.set_int(Param::Forwarded, 1);
-            }
-        }
-
         self.parse_attachments();
 
         // See if an MDN is requested from the other side
@@ -961,6 +955,12 @@ impl MimeMessage {
             }
 
             self.do_add_single_part(part);
+        }
+
+        if self.is_forwarded {
+            for part in &mut self.parts {
+                part.param.set_int(Param::Forwarded, 1);
+            }
         }
 
         if self.is_bot == Some(true) {
