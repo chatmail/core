@@ -117,6 +117,22 @@ async fn test_receive_both() -> Result<()> {
     assert_eq!(msg.download_state(), DownloadState::Done);
     assert_eq!(msg.is_forwarded(), true);
     assert_eq!(msg.text, "test".to_owned());
+
+    tcm.section("forward an attachment without text");
+    let mut msg = Message::new(Viewtype::File);
+    msg.set_file_from_bytes(alice, "test.bin", &vec![1u8; 200_000])?;
+    let alice_msg_id = chat::send_msg(alice, alice_chat_id, &mut msg).await?;
+    alice.pop_sent_msg().await;
+    alice.pop_sent_msg().await;
+    forward_msgs(alice, &[alice_msg_id], alice_chat_id).await?;
+    let msg = bob
+        .recv_msg(&alice.pop_sent_msg_ext(rev_order).await.unwrap())
+        .await;
+    assert_eq!(msg.is_forwarded(), true);
+    let _ = bob.recv_msg_trash(&alice.pop_sent_msg().await).await;
+    let msg = Message::load_from_db(bob, msg.id).await?;
+    assert_eq!(msg.download_state(), DownloadState::Done);
+    assert_eq!(msg.is_forwarded(), true);
     Ok(())
 }
 
