@@ -4794,6 +4794,28 @@ async fn test_get_chat_media_webxdc_order() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_chat_media_and_similar_chats_do_not_scan() -> Result<()> {
+    let t = TestContext::new_alice().await;
+    let mut scans = Vec::new();
+    for (name, query) in [
+        (
+            "SIMILAR_CHAT_IDS_INTERSECTION_SQL",
+            SIMILAR_CHAT_IDS_INTERSECTION_SQL,
+        ),
+        ("GET_CHAT_MEDIA_WEBXDC_SQL", GET_CHAT_MEDIA_WEBXDC_SQL),
+        ("GET_CHAT_MEDIA_SQL", GET_CHAT_MEDIA_SQL),
+    ] {
+        for step in t.query_plan(query).await? {
+            if step.starts_with("SCAN msgs") || step.starts_with("SCAN y") {
+                scans.push(format!("{name}: {step}"));
+            }
+        }
+    }
+    assert!(scans.is_empty(), "{scans:#?}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_blob_renaming() -> Result<()> {
     let alice = TestContext::new_alice().await;
     let bob = TestContext::new_bob().await;
