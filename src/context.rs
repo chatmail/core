@@ -256,6 +256,11 @@ pub struct InnerContext {
     /// This causes [`Context::wait_next_msgs`] to wake up.
     pub(crate) new_msgs_notify: Notify,
 
+    /// Notified when connectivity or scheduler state changes.
+    ///
+    /// Used by `wait_for_work_done` to avoid timer polling loops.
+    pub(crate) connectivity_notify: Notify,
+
     /// Whether IO should be restarted after the current fetch cycle completed.
     ///
     /// Set when a fetched transport sync message modified the transports.
@@ -488,6 +493,7 @@ impl Context {
             ratelimit: RwLock::new(Ratelimit::new(Duration::new(3, 0), 3.0)), // Allow at least 1 message every second + a burst of 3.
             quota: RwLock::new(BTreeMap::new()),
             new_msgs_notify,
+            connectivity_notify: Notify::new(),
             restart_io_after_fetch: AtomicBool::new(false),
             server_id: RwLock::new(None),
             metadata: RwLock::new(BTreeMap::new()),

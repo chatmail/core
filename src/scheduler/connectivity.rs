@@ -152,8 +152,13 @@ pub(crate) struct ConnectivityStore(Arc<parking_lot::Mutex<DetailedConnectivity>
 impl ConnectivityStore {
     fn set(&self, context: &Context, v: DetailedConnectivity) {
         {
-            *self.0.lock() = v;
+            let mut lock = self.0.lock();
+            if *lock == v {
+                return;
+            }
+            *lock = v;
         }
+        context.connectivity_notify.notify_waiters();
         context.emit_event(EventType::ConnectivityChanged);
     }
 
@@ -212,6 +217,7 @@ pub(crate) fn maybe_network_lost(context: &Context, stores: Vec<ConnectivityStor
             *connectivity_lock = DetailedConnectivity::Error("Connection lost".to_string());
         }
     }
+    context.connectivity_notify.notify_waiters();
     context.emit_event(EventType::ConnectivityChanged);
 }
 
@@ -563,20 +569,14 @@ impl Context {
     /// Waits until background work is finished,
     /// checking the outgoing message queue only if `include_smtp` is set.
     pub(crate) async fn wait_for_work_done(&self, include_smtp: bool) {
-        // Ideally we could wait for connectivity change events,
-        // but sleep loop is good enough.
-
-        // First 100 ms sleep in chunks of 10 ms.
-        for _ in 0..10 {
+        loop {
+            let notified = self.connectivity_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if self.work_done(include_smtp).await {
-                break;
+                return;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-
-        // If we are not finished in 100 ms, keep waking up every 100 ms.
-        while !self.work_done(include_smtp).await {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            notified.await;
         }
     }
 }
