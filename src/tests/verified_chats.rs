@@ -214,9 +214,9 @@ async fn test_lost_member_added() -> Result<()> {
 
     // The message will not be sent to Fiona.
     // Test that Fiona will not be able to decrypt it
-    // and the message is trashed because
+    // and the message is ignored because
     // we don't create groups from undecipherable messages.
-    fiona.recv_msg_trash(&sent).await;
+    fiona.recv_msg_ignored(&sent).await;
 
     // Advance the time so Alice does not leave at the same second
     // as the group was created.
