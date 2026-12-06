@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::Event;
+use crate::chatlist::Chatlist;
 use crate::chatlist::get_archived_cnt;
 use crate::constants::{
     self, DC_GCL_ARCHIVED_ONLY, DC_GCL_NO_SPECIALS, N_MSGS_TO_NEW_BROADCAST_MEMBER,
