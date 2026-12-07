@@ -1,0 +1,107 @@
+# cargo-audit config
+# Reference: <https://github.com/rustsec/rustsec/blob/main/cargo-audit/audit.toml.example>
+
+[advisories]
+ignore = [
+    # Timing attack on RSA.
+    # Delta Chat does not use RSA for new keys
+    # and this requires precise measurement of the decryption time by the attacker.
+    # There is no fix at the time of writing this (2023-11-28).
+    # <https://rustsec.org/advisories/RUSTSEC-2023-0071>
+    "RUSTSEC-2023-0071",
+
+    # Minor issue in curve25519-dalek with AVX-512 backend.
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0620>
+    # curve25519-dalek is a transitive dependency of rPGP.
+    # rPGP also ignores this advisory: <https://github.com/rpgp/rpgp/pull/923>
+    "RUSTSEC-2026-0620",
+
+    # Unmaintained chrono
+    # <https://github.com/chatmail/async-imap/issues/165>
+    "RUSTSEC-2026-0543",
+
+    # Unmaintained astral-tokio-tar
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0440>
+    "RUSTSEC-2026-0440",
+
+    # rustls-webpki v0.102.8
+    # We cannot upgrade to >=0.103.10 because
+    # it is a transitive dependency of iroh 0.35.0
+    # which depends on ^0.102.
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0049>
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0098>
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0099>
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0382>
+    "RUSTSEC-2026-0049",
+    "RUSTSEC-2026-0098",
+    "RUSTSEC-2026-0099",
+    "RUSTSEC-2026-0382",
+
+    # Panic in CRL signature checks.
+    # We do not check CRL and cannot update rustls-webpki 0.102.8 
+    # which is a dependency of iroh 0.35.0.
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0104>
+    "RUSTSEC-2026-0104",
+
+    # hickory-proto 0.25.2 unbounded loop in DNSSEC code.
+    # Dependency of iroh 0.35.0, cannot be updated as of 2026-05-02.
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0118>
+    "RUSTSEC-2026-0118",
+
+    # hickory-proto 0.25.2 quadratic complexity issue.
+    # Dependency of iroh 0.35.0, cannot be updated as of 2026-05-02.
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0119>
+    "RUSTSEC-2026-0119",
+
+    # hickory-proto 0.25.2 panics in SVCB and HTTPS record parsing.
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0487>
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0489>
+    "RUSTSEC-2026-0487",
+    "RUSTSEC-2026-0489",
+
+    # hickory-proto 0.25.2 incorrect DNSSEC validation
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0504>
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0505>
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0511> (NSEC)
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0512>
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0514>
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0530>
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0531>
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0532> (NSEC3)
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0549>
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0550>
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0551>
+    "RUSTSEC-2026-0504",
+    "RUSTSEC-2026-0505",
+    "RUSTSEC-2026-0511",
+    "RUSTSEC-2026-0512",
+    "RUSTSEC-2026-0514",
+    "RUSTSEC-2026-0530",
+    "RUSTSEC-2026-0531",
+    "RUSTSEC-2026-0532",
+    "RUSTSEC-2026-0549",
+    "RUSTSEC-2026-0550",
+    "RUSTSEC-2026-0551",
+
+    # hickory-proto 0.25.2 panic (assertion failure) in zone file parser.
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0490>
+    "RUSTSEC-2026-0490",
+
+    # hickory-proto 0.25.2 "memory amplification",
+    # passing record number from DNS message to Vec::with_capacity()
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0491>
+    "RUSTSEC-2026-0491",
+
+    # Timing side channel in ml-dsa dependency of rPGP.
+    # We enable PQC for encryption rather than signatures.
+    # <https://rustsec.org/advisories/RUSTSEC-2025-0144>
+    "RUSTSEC-2025-0144",
+
+    # Timing side channels in crypto-bigint 0.5.5, fixed only in 0.7.6.
+    # rPGP 0.21 depends on elliptic-curve 0.13 and cx448 0.1,
+    # which require crypto-bigint^0.5.
+    # Delta by default uses only Ed25519 and X25519 (and RSA keys from old profiles)
+    # that do not use crypto-bigint.
+    # <https://rustsec.org/advisories/RUSTSEC-2026-0387>
+    "RUSTSEC-2026-0387",
+]
