@@ -114,12 +114,12 @@ fn select_pk_for_encryption(now: u32, key: &SignedPublicKey) -> Option<&SignedPu
 
             if let Some(expiration_duration) = signature
                 .key_expiration_time()
-                .filter(|duration| duration.as_secs() != 0)
+                .and_then(|duration| duration.as_secs())
                 && now
                     > subkey
                         .created_at()
                         .as_secs()
-                        .saturating_add(expiration_duration.as_secs())
+                        .saturating_add(expiration_duration)
             {
                 // Key is expired.
                 return None;
@@ -130,24 +130,18 @@ fn select_pk_for_encryption(now: u32, key: &SignedPublicKey) -> Option<&SignedPu
             match (
                 signature1
                     .key_expiration_time()
-                    .filter(|duration| duration.as_secs() != 0),
+                    .and_then(|duration| duration.as_secs()),
                 signature2
                     .key_expiration_time()
-                    .filter(|duration| duration.as_secs() != 0),
+                    .and_then(|duration| duration.as_secs()),
             ) {
                 (None, None) => Ordering::Equal,
                 (None, Some(_)) => Ordering::Greater,
                 (Some(_), None) => Ordering::Less,
-                (Some(expiration1), Some(expiration2)) => (subkey1
-                    .created_at()
-                    .as_secs()
-                    .saturating_add(expiration1.as_secs()))
-                .cmp(
-                    &(subkey2
-                        .created_at()
-                        .as_secs()
-                        .saturating_add(expiration2.as_secs())),
-                ),
+                (Some(expiration1), Some(expiration2)) => {
+                    (subkey1.created_at().as_secs().saturating_add(expiration1))
+                        .cmp(&(subkey2.created_at().as_secs().saturating_add(expiration2)))
+                }
             }
         })
         .map(|(subkey, _signature)| subkey)

@@ -445,7 +445,7 @@ impl MimeMessage {
                 // We don't decompress messages compressed multiple times.
                 None
             }
-            Some(pgp::composed::Message::Signed { reader, .. }) => reader.signature(0),
+            Some(pgp::composed::Message::Signed { reader, .. }) => reader.signature(0)?,
             Some(pgp::composed::Message::Encrypted { .. }) => {
                 // The message is already decrypted once.
                 None
