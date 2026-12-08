@@ -115,7 +115,7 @@ fn select_pk_for_encryption(
         .filter_map(|subkey| {
             // We take arbitrary signature here and don't try to select the newest one.
             // Filtering out outdated and invalid signatures should happen during certificate merging.
-            let signature = subkey.signatures.first()?;
+            let signature = binding_signature(subkey)?;
 
             let key_flags = signature.key_flags();
             if !key_flags.encrypt_comms() {
