@@ -1,12 +1,6 @@
+
 [advisories]
 ignore = [
-    # Timing attack on RSA.
-    # Delta Chat does not use RSA for new keys
-    # and this requires precise measurement of the decryption time by the attacker.
-    # There is no fix at the time of writing this (2023-11-28).
-    # <https://rustsec.org/advisories/RUSTSEC-2023-0071>
-    "RUSTSEC-2023-0071",
-
     # Minor issue in curve25519-dalek with AVX-512 backend.
     # <https://rustsec.org/advisories/RUSTSEC-2026-0620>
     # curve25519-dalek is a transitive dependency of rPGP.
