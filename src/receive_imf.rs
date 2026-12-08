@@ -990,7 +990,10 @@ async fn decide_chat_assignment(
     mime_parser: &MimeMessage,
     rfc724_mid: &str,
 ) -> Result<ChatAssignment> {
-    let mut should_trash = if !mime_parser.mdn_reports.is_empty() {
+    let mut should_trash = if !mime_parser.was_encrypted() {
+        info!(context, "Unencrypted message (TRASH).");
+        true
+    } else if !mime_parser.mdn_reports.is_empty() {
         info!(context, "Message is an MDN (TRASH).");
         true
     } else if mime_parser.get_header(HeaderDef::ChatEdit).is_some()
@@ -1111,10 +1114,8 @@ async fn decide_chat_assignment(
     } else if mime_parser.get_mailinglist_header().is_some() {
         chat_assignment_log = "Mailing list header found.".to_string();
         ChatAssignment::MailingListOrBroadcast
-    } else if let Some(grpid) = mime_parser.get_chat_group_id()
-        && mime_parser.was_encrypted()
-    {
-        chat_assignment_log = "Encrypted group message.".to_string();
+    } else if let Some(grpid) = mime_parser.get_chat_group_id() {
+        chat_assignment_log = "Group message.".to_string();
         ChatAssignment::GroupChat {
             grpid: grpid.to_string(),
         }
