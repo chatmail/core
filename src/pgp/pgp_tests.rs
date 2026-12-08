@@ -102,6 +102,7 @@ async fn ctext_signed() -> &'static String {
             let compress = true;
 
             pk_encrypt(
+                pgp_time(),
                 CLEARTEXT.to_vec(),
                 keyring,
                 Some(&KEYS.alice_secret),
@@ -130,6 +131,7 @@ async fn test_encrypt_unsigned() {
     let keyring = vec![KEYS.alice_public.clone(), KEYS.bob_public.clone()];
     let compress = true;
     let ctext = pk_encrypt(
+        pgp_time(),
         CLEARTEXT.to_vec(),
         keyring,
         None,
@@ -318,6 +320,7 @@ async fn test_decryption_error_msg() -> Result<()> {
     // Encrypt a message, but only to self, not to Bob:
     let compress = true;
     let ctext = pk_encrypt(
+        pgp_time(),
         plain,
         vec![pk_for_encryption],
         Some(&KEYS.alice_secret),
