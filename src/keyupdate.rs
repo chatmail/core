@@ -41,7 +41,7 @@ use crate::context::Context;
 use crate::key::{DcKey, SignedPublicKey};
 use crate::log::warn;
 use crate::mimefactory::keyupdate_message;
-use crate::pgp::{pubkey_can_encrypt, relay_addrs};
+use crate::pgp::{pgp_time, pubkey_can_encrypt, relay_addrs};
 use crate::smtp::insert_into_smtp;
 use crate::tools::{create_outgoing_rfc724_mid, time};
 
@@ -126,7 +126,7 @@ async fn keyupdate_recipients(
                 continue;
             }
         };
-        if !pubkey_can_encrypt(&public_key) {
+        if !pubkey_can_encrypt(pgp_time(), &public_key) {
             warn!(context, "Stored key for {addr:?} cannot be encrypted to.");
             continue;
         }
