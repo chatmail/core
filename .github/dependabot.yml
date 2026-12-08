@@ -21,6 +21,10 @@ updates:
       # 2.0.1 requires test changes that conflict with the pending removal of unencrypted messaging.
       # This can be removed once <https://github.com/chatmail/core/pull/8808> is merged.
       - dependency-name: "mail-builder"
+      # Do not propose `sha2` 0.11 and later on its own.
+      # It should be upgraded when rPGP depends on it.
+      - dependency-name: "sha2"
+        update-types: ["version-update:semver-major"]
     cooldown:
       default-days: 7
 
