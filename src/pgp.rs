@@ -554,8 +554,8 @@ pub(crate) fn relay_addrs(public_key: &SignedPublicKey, addr: &str) -> Vec<Strin
 }
 
 /// Returns true if the key can be encrypted to, i.e. has an encryption subkey.
-pub(crate) fn pubkey_can_encrypt(public_key: &SignedPublicKey) -> bool {
-    select_pk_for_encryption(pgp_time(), public_key).is_some()
+pub(crate) fn pubkey_can_encrypt(now: PgpTimestamp, public_key: &SignedPublicKey) -> bool {
+    select_pk_for_encryption(now, public_key).is_some()
 }
 
 /// Returns true if public key advertises SEIPDv2 feature.
