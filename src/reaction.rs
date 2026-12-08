@@ -542,7 +542,7 @@ mod tests {
 
     use crate::key::{load_self_public_key, load_self_secret_key};
     use crate::message::{MessageState, Viewtype, delete_msgs, markseen_msgs};
-    use crate::pgp::{SeipdVersion, pk_encrypt};
+    use crate::pgp::{SeipdVersion, pgp_time, pk_encrypt};
     use crate::receive_imf::receive_imf;
     use crate::sql::housekeeping;
     use crate::test_utils;
@@ -1238,6 +1238,7 @@ Content-Transfer-Encoding: base64\r
         let public_keys_for_encryption = vec![alice_public_key, bob_public_key];
         let compress = true;
         let encrypted_payload = pk_encrypt(
+            pgp_time(),
             plain_text.as_bytes().to_vec(),
             public_keys_for_encryption,
             Some(&alice_secret_key),

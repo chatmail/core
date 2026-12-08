@@ -208,6 +208,7 @@ fn signature_subpackets(
 /// An unsigned message carries no intended recipient fingerprints,
 /// so its recipients do not learn who else received it.
 pub fn pk_encrypt(
+    now: PgpTimestamp,
     plain: Vec<u8>,
     public_keys_for_encryption: Vec<SignedPublicKey>,
     private_key_for_signing: Option<&SignedSecretKey>,
@@ -216,7 +217,6 @@ pub fn pk_encrypt(
 ) -> Result<String> {
     tokio::task::block_in_place(|| {
         let mut rng = thread_rng();
-        let now = pgp_time();
 
         let pkeys = public_keys_for_encryption
             .iter()

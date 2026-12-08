@@ -394,6 +394,7 @@ pub(crate) fn render_queued_mail(
             encryption_keyring.extend(encryption_pubkeys);
 
             let encrypted = crate::pgp::pk_encrypt(
+                crate::pgp::pgp_time(),
                 full_raw_message,
                 encryption_keyring,
                 sign_key,
