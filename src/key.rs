@@ -851,7 +851,10 @@ i8pcjGO+IZffvyZJVRWfVooBJmWWbPB1pueo3tx8w3+fcuzpxz+RLFKaPyqXO+dD
         };
         let res0 = thr0.join().unwrap();
         let res1 = thr1.join().unwrap();
-        assert_eq!(res0.unwrap(), res1.unwrap());
+
+        // Fingerprints must be the same, but OpenPGP certificate may differ for v6 keys
+        // because of non-deterministic salted signatures.
+        assert_eq!(res0.unwrap().fingerprint(), res1.unwrap().fingerprint());
     }
 
     /// Tests that setting a default key second time is not allowed.
