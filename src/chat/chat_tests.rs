@@ -6369,6 +6369,38 @@ async fn test_send_delete_request_no_encryption() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_send_delete_request_info_msg() -> Result<()> {
+    let mut tcm = TestContextManager::new();
+    let alice = &tcm.alice().await;
+    let bob = &tcm.bob().await;
+    let alice_chat_id = tcm.send_recv_accept(bob, alice, "hi").await.chat_id;
+
+    // Alice pins her message, creating an info message, which she cannot delete for Bob.
+    let sent1 = alice.send_text(alice_chat_id, "foo").await;
+    bob.recv_msg(&sent1).await;
+    set_pinned_state(alice, sent1.sender_msg_id, true).await?;
+    let sent2 = alice.pop_sent_msg().await;
+    let bob_info = bob.recv_msg(&sent2).await;
+    assert!(bob_info.is_info());
+    assert!(
+        message::delete_msgs_ext(alice, &[sent2.sender_msg_id], true)
+            .await
+            .is_err()
+    );
+
+    // Bob ignores a deletion request for the info message.
+    let mut msg = Message::new_text("🚮".to_owned());
+    msg.param.set_int(Param::GuaranteeE2ee, 1);
+    msg.param.set(Param::DeleteRequestFor, &bob_info.rfc724_mid);
+    msg.hidden = true;
+    send_msg(alice, alice_chat_id, &mut msg).await?;
+    bob.recv_msg_trash(&alice.pop_sent_msg().await).await;
+    bob.assert_warn("Delete message: Info message.").await;
+    assert_eq!(bob.get_last_msg().await.id, bob_info.id);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_forward_msgs_2ctx() -> Result<()> {
     let mut tcm = TestContextManager::new();
     let alice = &tcm.alice().await;
