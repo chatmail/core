@@ -2424,6 +2424,10 @@ async fn handle_edit_delete(
                 warn!(context, "Delete message: Bad sender.");
                 continue;
             }
+            if msg.is_info() && msg.get_info_type() != SystemMessage::WebxdcInfoMessage {
+                warn!(context, "Delete message: Info message.");
+                continue;
+            }
 
             message::delete_msg_locally(context, &msg).await?;
             msg_ids.push(msg.id);

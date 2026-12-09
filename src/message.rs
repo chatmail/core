@@ -1723,6 +1723,10 @@ pub async fn delete_msgs_ext(
         );
         let unique_and_created_locally = msg.get_info_type() == SystemMessage::WebxdcInfoMessage;
         ensure!(
+            !delete_for_all || !msg.is_info() || unique_and_created_locally,
+            "Cannot delete info messages for others"
+        );
+        ensure!(
             !delete_for_all || msg.get_showpadlock() || unique_and_created_locally,
             "Cannot request deletion of unencrypted message for others"
         );
