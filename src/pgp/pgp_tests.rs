@@ -660,3 +660,44 @@ JGp8Ag==
         );
     }
 }
+
+/// Tests that subkey created in the future may be used if it does not expire.
+///
+/// We don't want to fail sending encrypted message if the clock of the contact is in the future.
+/// For example, if two users have just set up the app and created new keys,
+/// we don't want them to fail to exchange messages even if their clocks are out of sync by one hour.
+#[test]
+fn test_nonexpiring_subkey_from_the_future() {
+    // ed25519 + cv25519 key generated with GnuPG 2.4.9 and `--faked-system-time 20270101T120000`
+    let alice_tpk_asc = "
+-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEazeVQBYJKwYBBAHaRw8BAQdAFgshTl9dUZx3AKSNDMFDtE+EArdk/Rhr0l8k
+Hcibgvm0GUFsaWNlIDxhbGljZUBleGFtcGxlLm9yZz6IkAQTFgoAOBYhBA4miAF9
+5pv0aQW3dfA1wIgbXYsnBQJrN5VAAhsDBQsJCAcCBhUKCQgLAgQWAgMBAh4BAheA
+AAoJEPA1wIgbXYsnwhwA/i8ofXw7hEiOL8q0/GyiR9mMKJJE5E5EPTIZ9XJpLiyS
+AQC5ug4Gz1tKMV3ixOifpT+4K9DU5v1iy3SH3PfuoZOvALg4BGs3lUASCisGAQQB
+l1UBBQEBB0CS2y1lG4QuAEiMncGCHq6WaFHzpsrXkYH9IQr+gZ9QLQMBCAeIeAQY
+FgoAIBYhBA4miAF95pv0aQW3dfA1wIgbXYsnBQJrN5VAAhsMAAoJEPA1wIgbXYsn
+EvsBAOP817NDs+lN2yF23rVr1EjqzJDThNUB8naohyBddDgAAP90nPBsnQLvNTJd
+nnJ3cN+K9+76FlmkihJWBxiWJpsGAQ==
+=d1Jy
+-----END PGP PUBLIC KEY BLOCK-----
+";
+    let alice_tpk = SignedPublicKey::from_asc(alice_tpk_asc).unwrap();
+
+    // When selecting the key in 2026, we still want to use non-expiring subkey
+    // even though its creation date is in the future.
+    let ts = u32::try_from(
+        Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
+            .unwrap()
+            .timestamp(),
+    )
+    .unwrap();
+
+    let subkey = select_pk_for_encryption(PgpTimestamp::from_secs(ts), &alice_tpk).unwrap();
+    assert_eq!(
+        subkey.fingerprint().to_string().as_str(),
+        "678d9745da83472300e46908097f0518e3ff10fe",
+    );
+}
