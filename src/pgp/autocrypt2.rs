@@ -91,7 +91,7 @@ const MAX_CHATMAIL_RETENTION: u32 = 20 * 24 * 3600;
 const KEY_TYPE: pgp::composed::KeyType = pgp::composed::KeyType::Ed25519;
 
 /// Hash algorithm for signatures.
-const HASH_ALGORITHM: HashAlgorithm = HashAlgorithm::Sha256;
+const HASH_ALGORITHM: HashAlgorithm = HashAlgorithm::Sha512;
 
 const SALT_LEN: usize = HASH_ALGORITHM
     .salt_len()
