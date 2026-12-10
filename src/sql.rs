@@ -674,11 +674,7 @@ pub(crate) trait ConnectionExt {
 
     /// Executes a query which is expected to return one row and one
     /// column. If the query does not return any rows, returns `Ok(None)`.
-    fn query_get_value<T>(
-        &self,
-        query: &str,
-        params: impl rusqlite::Params,
-    ) -> Result<Option<T>>
+    fn query_get_value<T>(&self, query: &str, params: impl rusqlite::Params) -> Result<Option<T>>
     where
         T: rusqlite::types::FromSql;
 }
@@ -689,11 +685,7 @@ impl ConnectionExt for rusqlite::Connection {
         Ok(usize::try_from(count)?)
     }
 
-    fn query_get_value<T>(
-        &self,
-        query: &str,
-        params: impl rusqlite::Params,
-    ) -> Result<Option<T>>
+    fn query_get_value<T>(&self, query: &str, params: impl rusqlite::Params) -> Result<Option<T>>
     where
         T: rusqlite::types::FromSql,
     {
