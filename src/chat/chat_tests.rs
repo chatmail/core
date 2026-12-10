@@ -3298,7 +3298,7 @@ async fn test_broadcast_resend_to_new_member() -> Result<()> {
                 .decryption_error
                 .is_some()
         );
-        bob.recv_msg_trash(&resent_msg).await;
+        bob.recv_msg_ignored(&resent_msg).await;
         bob.assert_warn("missing key").await;
         bob.assert_warn("missing key").await;
         bob.assert_warn("unencrypted message").await;
@@ -4108,7 +4108,7 @@ async fn test_leave_broadcast_multidevice() -> Result<()> {
     assert_eq!(rcvd.param.get_cmd(), SystemMessage::MemberAddedToGroup);
 
     tcm.section("Bob's second device also receives these messages");
-    bob1.recv_msg_trash(&vc_pubkey).await;
+    bob1.recv_msg_ignored(&vc_pubkey).await;
     bob1.assert_warn("decryption failed").await;
     bob1.assert_warn("unencrypted message").await;
     bob1.recv_msg_trash(&request_with_auth).await;
@@ -4374,7 +4374,7 @@ async fn test_encrypt_decrypt_broadcast() -> Result<()> {
     assert_eq!(rcvd.text, "Symmetrically encrypted message");
 
     tcm.section("If Bob doesn't know the secret, he can't decrypt the message");
-    bob_without_secret.recv_msg_trash(&sent).await;
+    bob_without_secret.recv_msg_ignored(&sent).await;
     bob_without_secret
         .assert_warn("Could not find symmetric secret for session key")
         .await;

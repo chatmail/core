@@ -1550,7 +1550,7 @@ async fn test_prefer_encrypt_mutual_if_encrypted() -> Result<()> {
     assert_eq!(message.text, "encrypted+signed+pubkey");
 
     // The signature of the message without the Autocrypt header
-    // cannot be checked, so the message is treated as unencrypted and trashed,
+    // cannot be checked, so the message is treated as unencrypted and ignored,
     // even though it is encrypted and signed.
     //
     // This could be fixed by looking up
@@ -1558,8 +1558,7 @@ async fn test_prefer_encrypt_mutual_if_encrypted() -> Result<()> {
     // which is present in the detached signature,
     // but this is not done yet.
     let raw = include_bytes!("../../test-data/message/thunderbird_encrypted_signed.eml");
-    let received_msg = receive_imf(&t, raw, false).await?.unwrap();
-    assert!(received_msg.chat_id.is_trash());
+    assert!(receive_imf(&t, raw, false).await?.is_none());
     t.assert_warn("Fetched unencrypted message, ignoring").await;
 
     Ok(())
@@ -1572,8 +1571,7 @@ async fn test_forged_from_and_no_valid_signatures() -> Result<()> {
     let mut tcm = TestContextManager::new();
     let t = &tcm.bob().await;
     let raw = include_bytes!("../../test-data/message/thunderbird_encrypted_signed.eml");
-    let received_msg = receive_imf(t, raw, false).await?.unwrap();
-    assert!(received_msg.chat_id.is_trash());
+    assert!(receive_imf(t, raw, false).await?.is_none());
     t.assert_warn("Fetched unencrypted message, ignoring").await;
 
     let t = &tcm.bob().await;
@@ -1588,15 +1586,14 @@ async fn test_forged_from_and_no_valid_signatures() -> Result<()> {
 
 /// Alice receives an encrypted, but unsigned message.
 ///
-/// Test that the message is treated as unencrypted and trashed.
+/// Test that the message is treated as unencrypted and ignored.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_thunderbird_unsigned() -> Result<()> {
     let alice = TestContext::new_alice().await;
 
     // Alice receives an unsigned message from Bob.
     let raw = include_bytes!("../../test-data/message/thunderbird_encrypted_unsigned.eml");
-    let received = receive_imf(&alice, raw, false).await?.unwrap();
-    assert!(received.chat_id.is_trash());
+    assert!(receive_imf(&alice, raw, false).await?.is_none());
     alice
         .assert_warn("Fetched unencrypted message, ignoring")
         .await;
@@ -2826,7 +2823,7 @@ async fn test_no_address_contact_added_into_group() -> Result<()> {
         1
     );
 
-    let msg = receive_imf(
+    let received = receive_imf(
         alice,
         format!(
             "From: bob@example.com\n\
@@ -2842,8 +2839,8 @@ async fn test_no_address_contact_added_into_group() -> Result<()> {
         .as_bytes(),
         false,
     )
-    .await?
-    .unwrap();
+    .await?;
+    assert!(received.is_none());
 
     // Unencrypted message should not modify the chat member list.
     assert_eq!(
@@ -2851,43 +2848,6 @@ async fn test_no_address_contact_added_into_group() -> Result<()> {
         1
     );
 
-    // Unencrypted message should not even be assigned to encrypted chat.
-    assert_ne!(msg.chat_id, alice_chat_id);
-
-    alice.assert_warn("unencrypted message").await;
-    Ok(())
-}
-
-/// Tests that message is assigned to an ad hoc group
-/// if the message has a `Chat-Group-ID` even
-/// if there are only two members in a group.
-///
-/// Since key-contacts introduction all groups are encrypted,
-/// but old versions running on other devices might still
-/// create unencrypted groups.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_outgoing_plaintext_two_member_group() -> Result<()> {
-    let mut tcm = TestContextManager::new();
-    let alice = &tcm.alice().await;
-
-    let msg = receive_imf(
-        alice,
-        b"From: alice@example.org\n\
-          To: bob@example.net\n\
-          Subject: foo\n\
-          Message-ID: <something@example.com>\n\
-          Chat-Version: 1.0\n\
-          Chat-Group-ID: 8ud29aridt29arid\n\
-          Date: Sun, 22 Mar 2020 22:37:57 +0000\n\
-          \n\
-          Hello\n",
-        false,
-    )
-    .await?
-    .unwrap();
-
-    let chat = Chat::load_from_db(alice, msg.chat_id).await?;
-    assert_eq!(chat.typ, Chattype::Group);
     alice.assert_warn("unencrypted message").await;
     Ok(())
 }
