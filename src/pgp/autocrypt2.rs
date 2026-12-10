@@ -88,7 +88,7 @@ const MAX_LATENCY: u32 = 864000;
 const MAX_CHATMAIL_RETENTION: u32 = 20 * 24 * 3600;
 
 /// Primary key type.
-const KEY_TYPE: pgp::composed::KeyType = pgp::composed::KeyType::Ed25519;
+const KEY_TYPE: pgp::composed::KeyType = pgp::composed::KeyType::MlDsa65Ed25519;
 
 /// Hash algorithm for signatures.
 const HASH_ALGORITHM: HashAlgorithm = HashAlgorithm::Sha512;
@@ -449,8 +449,12 @@ fn is_autocrypt2_tsk(tsk: &SignedSecretKey) -> bool {
         return false;
     }
 
+    // Allow Ed25519 for compatibility with Autocrypt 2 draft 03 test vectors.
     if tsk.primary_key.version() != KeyVersion::V6
-        || tsk.primary_key.algorithm() != KEY_TYPE.to_alg()
+        || !matches!(
+            tsk.primary_key.algorithm(),
+            PublicKeyAlgorithm::MlDsa65Ed25519 | PublicKeyAlgorithm::Ed25519
+        )
         || tsk.primary_key.created_at() != WELL_KNOWN_TIMESTAMP
     {
         return false;
