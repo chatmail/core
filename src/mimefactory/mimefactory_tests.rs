@@ -940,7 +940,6 @@ Subject: [...]
 Content-Type: multipart/encrypted; protocol="application/pgp-encrypted";
  boundary="BOUNDARY"
 
-
 --BOUNDARY
 Content-Type: application/pgp-encrypted; charset="utf-8"
 Content-Transfer-Encoding: 7bit
