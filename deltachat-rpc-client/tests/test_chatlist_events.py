@@ -82,6 +82,40 @@ def test_delivery_status(acf: RPCAccountFactory) -> None:
     assert chat_item["summaryStatus"] == const.MessageState.OUT_MDN_RCVD
 
 
+def test_delivery_status_failed(acf: RPCAccountFactory) -> None:
+    """
+    Test change status on chatlistitem after SMTP-send fails
+    """
+    addr, password = acf.get_credentials()
+    other_login, _ = acf.get_credentials()
+    alice = acf.get_unconfigured_account()
+
+    # We want to get the chatmail realy to return an error on SMTP-send.
+    # To achieve this, we set `smtpUser` to an address that is different than `addr`.
+    alice.add_or_update_transport({"addr": addr, "password": password, "smtpUser": other_login})
+
+    alice.bring_online()
+    bob = acf.new_configured_account()
+    invalid_chat = alice.create_chat(bob)
+
+    alice.clear_all_events()
+
+    failing_message = invalid_chat.send_text("test")
+
+    wait_for_chatlist_and_specific_item(alice, invalid_chat.id)
+
+    assert failing_message.get_snapshot().state == const.MessageState.OUT_PENDING
+
+    while True:
+        event = alice.wait_for_event()
+        if event.kind == EventType.MSG_FAILED:
+            break
+
+    wait_for_chatlist_specific_item(alice, invalid_chat.id)
+
+    assert failing_message.get_snapshot().state == const.MessageState.OUT_FAILED
+
+
 def test_download_on_demand(acf: RPCAccountFactory, rpcdata) -> None:
     """
     Test if download on demand emits chatlist update events.
