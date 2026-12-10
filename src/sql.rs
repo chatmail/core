@@ -668,23 +668,23 @@ impl Sql {
     }
 }
 
-pub(crate) trait TransactionExt {
+pub(crate) trait ConnectionExt {
     /// Used for executing `SELECT COUNT` statements only. Returns the resulting count.
-    fn count(&self, query: &str, params: impl rusqlite::Params + Send) -> Result<usize>;
+    fn count(&self, query: &str, params: impl rusqlite::Params) -> Result<usize>;
 
     /// Executes a query which is expected to return one row and one
     /// column. If the query does not return any rows, returns `Ok(None)`.
     fn query_get_value<T>(
         &self,
         query: &str,
-        params: impl rusqlite::Params + Send,
+        params: impl rusqlite::Params,
     ) -> Result<Option<T>>
     where
-        T: rusqlite::types::FromSql + Send + 'static;
+        T: rusqlite::types::FromSql;
 }
 
-impl TransactionExt for rusqlite::Transaction<'_> {
-    fn count(&self, query: &str, params: impl rusqlite::Params + Send) -> Result<usize> {
+impl ConnectionExt for rusqlite::Connection {
+    fn count(&self, query: &str, params: impl rusqlite::Params) -> Result<usize> {
         let count: isize = self.query_row(query, params, |row| row.get(0))?;
         Ok(usize::try_from(count)?)
     }
@@ -692,10 +692,10 @@ impl TransactionExt for rusqlite::Transaction<'_> {
     fn query_get_value<T>(
         &self,
         query: &str,
-        params: impl rusqlite::Params + Send,
+        params: impl rusqlite::Params,
     ) -> Result<Option<T>>
     where
-        T: rusqlite::types::FromSql + Send + 'static,
+        T: rusqlite::types::FromSql,
     {
         match self.query_row(query, params, |row| row.get::<_, T>(0)) {
             Ok(res) => Ok(Some(res)),
