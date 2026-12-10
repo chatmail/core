@@ -434,13 +434,9 @@ https://delta.chat/donate"))]
     MsgMessageUnpinnedBy = 247,
 
     #[strum(props(
-        fallback = "To keep Delta Chat simpler and more secure, it no longer sends or receives messages that aren't end-to-end encrypted.
+        fallback = "To improve security further, this app does not support sending and receiving unencrypted messages anymore.
 
-Nothing is lost: your encrypted chats work as before, and old unencrypted chats remain readable.
-
-To keep sending and receiving unencrypted email, use a regular email app. You can find your email password in Delta Chat under \"Settings → Advanced → Relays\": tap (or right-click) your address and choose \"Edit Relay\".
-
-To keep chatting with someone, send them an invite link."
+If you were using unencrypted chats in the past, they are not lost and remain readable. To keep sending and receiving unencrypted email in the future, use a regular email app."
     ))]
     NoMoreUnencrypted = 250,
 }
