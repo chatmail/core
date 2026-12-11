@@ -1163,8 +1163,6 @@ ORDER BY id"
             } else {
                 contact.get_addr().to_string()
             }
-        } else if sel_chat.get_type() == Chattype::Mailinglist && !members.is_empty() {
-            "mailinglist".to_string()
         } else {
             format!("{} member(s)", members.len())
         };

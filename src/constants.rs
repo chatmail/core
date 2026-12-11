@@ -97,10 +97,6 @@ pub enum Chattype {
     /// Created by [`crate::chat::create_group`].
     Group = 120,
 
-    /// An (unencrypted) mailing list,
-    /// created by an incoming mailing list email.
-    Mailinglist = 140,
-
     /// Outgoing broadcast channel, called "Channel" in the UI.
     ///
     /// The user can send into this chat,
@@ -197,7 +193,7 @@ mod tests {
         // values may be written to disk and must not change
         assert_eq!(Chattype::Single, Chattype::from_i32(100).unwrap());
         assert_eq!(Chattype::Group, Chattype::from_i32(120).unwrap());
-        assert_eq!(Chattype::Mailinglist, Chattype::from_i32(140).unwrap());
+        assert_eq!(Chattype::from_i32(140), None);
         assert_eq!(Chattype::OutBroadcast, Chattype::from_i32(160).unwrap());
     }
 
