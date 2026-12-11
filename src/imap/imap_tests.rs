@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     message::Viewtype,
     test_utils::{TestContext, TestContextManager, send_large_file_message},
+    transport::add_pseudo_transport,
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -355,6 +356,45 @@ async fn test_server_keeps_unusable_msgs() -> Result<()> {
 
     let unsigned = include_bytes!("../../test-data/message/thunderbird_encrypted_unsigned.eml");
     assert_ignored(alice, unsigned, &[]).await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_last_checked() -> Result<()> {
+    let mut tcm = TestContextManager::new();
+    let alice = &tcm.alice().await;
+
+    let mut now = time();
+
+    assert_eq!(
+        last_checked(alice, now).await?,
+        now - i64::from(MAX_RELAY_RETENTION)
+    );
+    set_last_checked(alice, 1, now).await?;
+    assert_eq!(last_checked(alice, now).await?, now);
+
+    now += 10 * 24 * 3600;
+    assert_eq!(last_checked(alice, now).await?, now - 10 * 24 * 3600);
+
+    add_pseudo_transport(alice, "second@example.org")
+        .await
+        .unwrap();
+    add_pseudo_transport(alice, "third@example.org")
+        .await
+        .unwrap();
+
+    set_last_checked(alice, 3, now).await?;
+    assert_eq!(
+        last_checked(alice, now).await?,
+        now - i64::from(MAX_RELAY_RETENTION)
+    );
+
+    alice.delete_transport("second@example.org").await?;
+    assert_eq!(last_checked(alice, now).await?, now - 10 * 24 * 3600);
+
+    set_last_checked(alice, 1, now - 5 * 24 * 3600).await?;
+    assert_eq!(last_checked(alice, now).await?, now - 5 * 24 * 3600);
 
     Ok(())
 }
