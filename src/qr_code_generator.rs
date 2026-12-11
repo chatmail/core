@@ -558,8 +558,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_create_qr_svg() -> Result<()> {
-        let t = &TestContextManager::new().alice().await;
-        let svg = create_qr_svg(t, "this is a test QR code \" < > &").await?;
+        let mut tcm = TestContextManager::new();
+        let alice = &tcm.alice().await;
+        let svg = create_qr_svg(alice, "this is a test QR code \" < > &").await?;
         assert!(svg.starts_with("<svg"));
         assert!(svg.ends_with("</svg>"));
         Ok(())
@@ -636,7 +637,8 @@ mod tests {
     /// The own contact QR code shows the own avatar, never the "Saved Messages" icon.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_get_overlay_not_using_saved_messages_icon() -> Result<()> {
-        let alice = &TestContextManager::new().alice().await;
+        let mut tcm = TestContextManager::new();
+        let alice = &tcm.alice().await;
         let saved_messages_chat = alice.get_self_chat().await;
         assert!(
             saved_messages_chat
@@ -671,7 +673,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_get_overlay_cannot_read_avatar() -> Result<()> {
-        let alice = &TestContextManager::new().alice().await;
+        let mut tcm = TestContextManager::new();
+        let alice = &tcm.alice().await;
         let file = alice.dir.path().join("avatar.png");
         tokio::fs::write(&file, include_bytes!("../test-data/image/avatar64x64.png")).await?;
         alice
