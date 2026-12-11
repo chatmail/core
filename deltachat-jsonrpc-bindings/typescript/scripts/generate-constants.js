@@ -63,8 +63,6 @@ ${constants}
   export const DC_CHAT_TYPE_GROUP = "Group";
   /** @deprecated 10-8-2025 compare string directly with \`== "InBroadcast"\`*/
   export const DC_CHAT_TYPE_IN_BROADCAST = "InBroadcast";
-  /** @deprecated 10-8-2025 compare string directly with \`== "Mailinglist"\` */
-  export const DC_CHAT_TYPE_MAILINGLIST = "Mailinglist";
   /** @deprecated 10-8-2025 compare string directly with \`== "OutBroadcast"\` */
   export const DC_CHAT_TYPE_OUT_BROADCAST = "OutBroadcast";
   /** @deprecated 10-8-2025 compare string directly with \`== "Single"\` */
