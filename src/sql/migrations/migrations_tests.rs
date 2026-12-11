@@ -113,13 +113,6 @@ async fn test_key_contacts_migration_autocrypt() -> Result<()> {
         pgp_bob.public_key(&t).await?.unwrap().dc_fingerprint()
     );
 
-    // Hidden address-contact can't be looked up by name.
-    assert!(
-        Contact::get_all(&t, constants::DC_GCL_ADDRESS, Some("bob"))
-            .await?
-            .is_empty()
-    );
-
     let bob_chat_contacts = chat::get_chat_contacts(&t, ChatId::new(10)).await?;
     assert_eq!(tools::single_value(bob_chat_contacts).unwrap(), pgp_bob_id);
 
@@ -141,9 +134,13 @@ async fn test_key_contacts_migration_email1() -> Result<()> {
     )?)).await?;
     t.sql.run_migrations(&t).await?;
 
-    let email_bob_id = *Contact::get_all(&t, constants::DC_GCL_ADDRESS, Some("bob@example.net"))
+    let email_bob_id: ContactId = t
+        .sql
+        .query_get_value(
+            "SELECT id FROM contacts WHERE addr='bob@example.net' AND fingerprint=''",
+            (),
+        )
         .await?
-        .first()
         .unwrap();
     let email_bob = Contact::get_by_id(&t, email_bob_id).await?;
     assert_eq!(email_bob.is_key_contact(), false);
@@ -175,9 +172,13 @@ async fn test_key_contacts_migration_email2() -> Result<()> {
     assert_eq!(pgp_bob.is_key_contact(), true);
     assert_eq!(pgp_bob.origin, Origin::Hidden);
 
-    let email_bob_id = *Contact::get_all(&t, constants::DC_GCL_ADDRESS, Some("bob@example.net"))
+    let email_bob_id: ContactId = t
+        .sql
+        .query_get_value(
+            "SELECT id FROM contacts WHERE addr='bob@example.net' AND fingerprint=''",
+            (),
+        )
         .await?
-        .first()
         .unwrap();
     let email_bob = Contact::get_by_id(&t, email_bob_id).await?;
     assert_eq!(email_bob.is_key_contact(), false);
@@ -207,13 +208,6 @@ async fn test_key_contacts_migration_verified() -> Result<()> {
     )?)).await?;
 
     t.sql.run_migrations(&t).await?;
-
-    // Hidden address-contact can't be looked up by name.
-    assert!(
-        Contact::get_all(&t, constants::DC_GCL_ADDRESS, Some("bob"))
-            .await?
-            .is_empty()
-    );
 
     let mut bob_chat_contacts = chat::get_chat_contacts(&t, ChatId::new(10)).await?;
     assert_eq!(bob_chat_contacts.len(), 2);

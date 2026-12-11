@@ -1584,8 +1584,8 @@ void            dc_delete_chat               (dc_context_t* context, uint32_t ch
  * Block a chat.
  *
  * Blocking single chats blocks the corresponding contact. Blocking
- * mailing lists creates a pseudo-contact in the list of blocked
- * contacts, so blocked mailing lists can be discovered and unblocked
+ * incoming channels creates a pseudo-contact in the list of blocked
+ * contacts, so blocked channels can be discovered and unblocked
  * the same way as the contacts. Blocking group chats deletes the
  * chat without blocking any contacts, so it may pop up again later.
  *
@@ -1620,11 +1620,6 @@ void            dc_accept_chat               (dc_context_t* context, uint32_t ch
  *   group
  *
  * - for broadcasts, all recipients are returned, DC_CONTACT_ID_SELF is not included
- *
- * - for mailing lists, the behavior is not documented currently, we will decide on that later.
- *   for now, the UI should not show the list for mailing lists.
- *   (we do not know all members and there is not always a global mailing list address,
- *   so we could return only SELF or the known members; this is not decided yet)
  *
  * @memberof dc_context_t
  * @param context The context object as returned from dc_context_new().
@@ -2139,8 +2134,6 @@ uint32_t        dc_lookup_contact_id_by_addr (dc_context_t* context, const char*
  * We assume, the contact name, if any, is entered by the user and is used "as is" therefore,
  * normalize() is _not_ called for the name. If the contact is blocked, it is unblocked.
  *
- * To add a number of contacts, see dc_add_address_book() which is much faster for adding
- * a bunch of addresses.
  *
  * This will always create or look up an address-contact,
  * i.e. a contact identified by an email address,
@@ -2164,33 +2157,6 @@ uint32_t        dc_create_contact            (dc_context_t* context, const char*
 
 
 #define         DC_GCL_ADD_SELF              0x02
-#define         DC_GCL_ADDRESS               0x04
-
-
-/**
- * Add a number of contacts.
- *
- * Typically used to add the whole address book from the OS. As names here are typically not
- * well formatted, we call normalize() for each name given.
- *
- * No e-mail address is added twice.
- * Trying to add e-mail addresses that are already in the contact list,
- * results in updating the name unless the name was changed manually by the user.
- * If any e-mail address or any name is really updated,
- * the event #DC_EVENT_CONTACTS_CHANGED is sent.
- *
- * To add a single contact entered by the user, you should prefer dc_create_contact(),
- * however, for adding a bunch of addresses, this function is _much_ faster.
- *
- * @memberof dc_context_t
- * @param context The context object.
- * @param addr_book A multi-line string in the format
- *     `Name one\nAddress one\nName two\nAddress two`.
- *      If an e-mail address already exists, the name is updated
- *      unless it was edited manually by dc_create_contact() before.
- * @return The number of modified or added contacts.
- */
-int             dc_add_address_book          (dc_context_t* context, const char* addr_book);
 
 
 /**
@@ -2220,13 +2186,11 @@ dc_array_t*     dc_import_vcard              (dc_context_t* context, const char*
  * Returns known and unblocked contacts.
  *
  * To get information about a single contact, see dc_get_contact().
- * By default, key-contacts are listed.
  *
  * @memberof dc_context_t
  * @param context The context object.
  * @param flags A combination of flags:
  *     - DC_GCL_ADD_SELF: SELF is added to the list unless filtered by other parameters
- *     - DC_GCL_ADDRESS: List address-contacts instead of key-contacts.
  * @param query A string to filter the list. Typically used to implement an
  *     incremental search. NULL for no filtering.
  * @return An array containing all contact IDs. Must be dc_array_unref()'d
@@ -2433,12 +2397,10 @@ void            dc_stop_ongoing_process      (dc_context_t* context);
 #define         DC_QR_ASK_VERIFYCONTACT      200 // id=contact
 #define         DC_QR_ASK_VERIFYGROUP        202 // text1=groupname
 #define         DC_QR_ASK_VERIFYBROADCAST    204 // text1=broadcast name
-#define         DC_QR_FPR_OK                 210 // id=contact
 #define         DC_QR_ACCOUNT                250 // text1=domain
 #define         DC_QR_BACKUP2                252
 #define         DC_QR_BACKUP_TOO_NEW         255
 #define         DC_QR_PROXY                  271 // text1=address (e.g. "127.0.0.1:9050")
-#define         DC_QR_ADDR                   320 // id=contact
 #define         DC_QR_TEXT                   330 // text1=text
 #define         DC_QR_URL                    332 // text1=URL
 #define         DC_QR_ERROR                  400 // text1=error string
@@ -2469,11 +2431,6 @@ void            dc_stop_ongoing_process      (dc_context_t* context);
  *   ask whether to join the chat;
  *   if so, start the protocol with dc_join_securejoin().
  *
- * - DC_QR_FPR_OK with dc_lot_t::id=Contact ID:
- *   contact fingerprint matches,
- *   ask the user if they want to start chatting;
- *   if so, call dc_create_chat_by_contact_id().
- *
  * - DC_QR_ACCOUNT dc_lot_t::text1=domain:
  *   ask the user if they want to create an account on the given domain,
  *   if so, call dc_set_config_from_qr() and then dc_configure().
@@ -2491,12 +2448,6 @@ void            dc_stop_ongoing_process      (dc_context_t* context);
  *   if so, call dc_set_config_from_qr() and restart I/O.
  *   On success, dc_get_config(context, "proxy_url")
  *   will contain the new proxy in normalized form as the first element.
- *
- * - DC_QR_ADDR with dc_lot_t::id=Contact ID:
- *   e-mail address scanned, optionally, a draft message could be set in
- *   dc_lot_t::text1 in which case dc_lot_t::text1_meaning will be DC_TEXT1_DRAFT;
- *   ask the user if they want to start chatting;
- *   if so, call dc_create_chat_by_contact_id().
  *
  * - DC_QR_TEXT with dc_lot_t::text1=Text:
  *   Text scanned,
@@ -3592,19 +3543,6 @@ int             dc_chat_get_type             (const dc_chat_t* chat);
 
 
 /**
- * Returns the address where messages are sent to if the chat is a mailing list.
- * If you just want to know if a mailing list can be written to,
- * use dc_chat_can_send() instead.
- *
- * @memberof dc_chat_t
- * @param chat The chat object.
- * @return The mailing list address. Must be released using dc_str_unref() after usage.
- *     If there is no such address, an empty string is returned, NULL is never returned.
- */
-char*           dc_chat_get_mailinglist_addr (const dc_chat_t* chat);
-
-
-/**
  * Get name of a chat. For single chats, this is the name of the contact.
  * For group chats, this is the name given e.g. to dc_create_group_chat() or
  * received by a group-creation message.
@@ -3742,21 +3680,6 @@ int             dc_chat_is_device_talk       (const dc_chat_t* chat);
  * @return 1=chat is writable, 0=chat is not writable.
  */
 int             dc_chat_can_send              (const dc_chat_t* chat);
-
-
-/**
- * Check if the chat is encrypted.
- *
- * Single chats with key-contacts and group chats with key-contacts
- * are encrypted.
- * Single chats with emails contacts and ad-hoc groups
- * created for email threads are not encrypted.
- *
- * @memberof dc_chat_t
- * @param chat The chat object.
- * @return 1=chat is encrypted, 0=chat is not encrypted.
- */
-int             dc_chat_is_encrypted         (const dc_chat_t *chat);
 
 
 /**
@@ -4187,20 +4110,6 @@ int             dc_msg_get_height             (const dc_msg_t* msg);
  */
 int             dc_msg_get_duration           (const dc_msg_t* msg);
 
-
-/**
- * Check if message was correctly encrypted and signed.
- *
- * Historically, UIs showed a small padlock on the message then.
- * Today, the UIs should instead
- * show a small email-icon on the message if the message is not encrypted or signed,
- * and nothing otherwise.
- *
- * @memberof dc_msg_t
- * @param msg The message object.
- * @return 1=message correctly encrypted and signed, no need to show anything; 0=show email-icon beside the message.
- */
-int             dc_msg_get_showpadlock        (const dc_msg_t* msg);
 
 /**
  * Check if an incoming message is a bot message, i.e. automatically submitted.
@@ -4935,7 +4844,7 @@ uint32_t        dc_msg_get_saved_msg_id     (const dc_msg_t* msg);
  * By default, these names are equal,
  * but functions working with contact names
  * (e.g. dc_contact_get_name(), dc_contact_get_display_name(),
- * dc_create_contact() or dc_add_address_book())
+ * or dc_create_contact())
  * only affect the given-name.
  */
 
@@ -5126,20 +5035,6 @@ int             dc_contact_is_blocked        (const dc_contact_t* contact);
  * @return 0 if the contact is not a bot, 1 otherwise.
  */
 int             dc_contact_is_bot            (dc_contact_t* contact);
-
-
-/**
- * Returns whether contact is a key-contact,
- * i.e. it is identified by the public key
- * rather than the email address.
- *
- * If so, all messages to and from this contact are encrypted.
- *
- * @memberof dc_contact_t
- * @param contact The contact object.
- * @return 1 if the contact is a key-contact, 0 if it is an address-contact.
- */
-int             dc_contact_is_key_contact    (dc_contact_t* contact);
 
 
 /**
@@ -5473,18 +5368,6 @@ int64_t         dc_lot_get_timestamp     (const dc_lot_t* lot);
 #define         DC_CHAT_TYPE_GROUP           120
 
 /**
- * A mailing list.
- *
- * This is similar to groups,
- * however, the member list cannot be retrieved completely
- * and cannot be changed using an API from this library.
- * Mailing lists are created as needed by incoming messages
- * and usually require some special server;
- * they cannot be created by a function call as the other chat types.
- */
-#define         DC_CHAT_TYPE_MAILINGLIST     140
-
-/**
  * Outgoing broadcast channel, called "Channel" in the UI.
  *
  * The user can send into this chat,
@@ -5502,10 +5385,6 @@ int64_t         dc_lot_get_timestamp     (const dc_lot_t* lot);
  *
  * This chat is read-only,
  * and we do not know who the other recipients are.
- *
- * This is similar to `DC_CHAT_TYPE_MAILINGLIST`,
- * with the main difference being that
- * broadcasts are encrypted.
  *
  * Called `broadcast` here rather than `channel`,
  * because the word "channel" already appears a lot in the code,

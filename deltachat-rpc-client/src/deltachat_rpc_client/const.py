@@ -101,8 +101,6 @@ class ChatType(str, Enum):
 
     GROUP = "Group"
 
-    MAILINGLIST = "Mailinglist"
-
     OUT_BROADCAST = "OutBroadcast"
     """Outgoing broadcast channel, called "Channel" in the UI.
 
@@ -120,10 +118,6 @@ class ChatType(str, Enum):
 
     This channel is read-only,
     and we do not know who the other recipients are.
-
-    This is similar to a `MAILINGLIST`,
-    with the main difference being that
-    `IN_BROADCAST`s are encrypted.
 
     Called `broadcast` here rather than `channel`,
     because the word "channel" already appears a lot in the code,

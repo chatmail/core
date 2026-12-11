@@ -1287,7 +1287,12 @@ impl Chat {
                 |row| {
                     let c = Chat {
                         id: chat_id,
-                        typ: row.get(0)?,
+                        // By downgrading, receiving a mailinglist message, and upgrading again,
+                        // a user might get a chattype 140 in the database.
+                        typ: match row.get(0)? {
+                            Chattype::Mailinglist => Chattype::Group,
+                            typ => typ,
+                        },
                         name: row.get::<_, String>(1)?,
                         grpid: row.get::<_, String>(2)?,
                         param: row.get::<_, String>(3)?.parse().unwrap_or_default(),

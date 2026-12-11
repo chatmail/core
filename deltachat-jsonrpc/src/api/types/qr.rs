@@ -61,13 +61,6 @@ pub enum QrObject {
         /// Whether the inviter supports the new Securejoin v3 protocol
         is_v3: bool,
     },
-    /// Contact fingerprint matches.
-    ///
-    /// Ask the user if they want to start chatting.
-    FprOk {
-        /// Contact ID.
-        contact_id: u32,
-    },
     /// Ask the user if they want to create an account on the given domain.
     Account {
         /// Server domain name.
@@ -104,16 +97,6 @@ pub enum QrObject {
         host: String,
         /// Port extracted from the URL to display in the UI.
         port: u16,
-    },
-    /// Contact address is scanned.
-    ///
-    /// Optionally, a draft message could be provided.
-    /// Ask the user if they want to start chatting.
-    Addr {
-        /// Contact ID.
-        contact_id: u32,
-        /// Draft message.
-        draft: Option<String>,
     },
     /// URL scanned.
     ///
@@ -282,10 +265,6 @@ impl From<Qr> for QrObject {
                     is_v3,
                 }
             }
-            Qr::FprOk { contact_id } => {
-                let contact_id = contact_id.to_u32();
-                QrObject::FprOk { contact_id }
-            }
             Qr::Account { domain } => QrObject::Account { domain },
             Qr::Backup2 {
                 ref node_addr,
@@ -296,10 +275,6 @@ impl From<Qr> for QrObject {
             },
             Qr::BackupTooNew {} => QrObject::BackupTooNew {},
             Qr::Proxy { url, host, port } => QrObject::Proxy { url, host, port },
-            Qr::Addr { contact_id, draft } => {
-                let contact_id = contact_id.to_u32();
-                QrObject::Addr { contact_id, draft }
-            }
             Qr::Url { url } => QrObject::Url { url },
             Qr::Text { text } => QrObject::Text { text },
             Qr::WithdrawVerifyContact {

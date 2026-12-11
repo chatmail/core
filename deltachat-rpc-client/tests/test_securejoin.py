@@ -15,15 +15,7 @@ def test_qr_setup_contact(acf) -> None:
 
     alice.wait_for_securejoin_inviter_success()
 
-    alice_contact_bob = alice.create_contact(bob)
-    alice_contact_bob_snapshot = alice_contact_bob.get_snapshot()
-    assert alice_contact_bob_snapshot.e2ee_avail
-
     bob.wait_for_securejoin_joiner_success()
-
-    bob_contact_alice = bob.create_contact(alice)
-    bob_contact_alice_snapshot = bob_contact_alice.get_snapshot()
-    assert bob_contact_alice_snapshot.e2ee_avail
 
 
 def test_qr_setup_contact_svg(acf) -> None:
@@ -64,24 +56,13 @@ def test_qr_securejoin(acf):
         ac.wait_for_event(EventType.IMAP_MESSAGE_DELETED)
     bob.wait_for_securejoin_joiner_success()
 
-    alice_contact_bob = alice.create_contact(bob)
-    alice_contact_bob_snapshot = alice_contact_bob.get_snapshot()
-    assert alice_contact_bob_snapshot.e2ee_avail
-
     snapshot = bob.wait_for_incoming_msg().get_snapshot()
     assert snapshot.text == "You were added by Alice."
-
-    bob_contact_alice = bob.create_contact(alice)
-    bob_contact_alice_snapshot = bob_contact_alice.get_snapshot()
-    assert bob_contact_alice_snapshot.e2ee_avail
 
     # Start second Alice device.
     # Alice observes the securejoin protocol on the second device.
     alice2.start_io()
     alice2.wait_for_securejoin_inviter_success()
-    alice2_contact_bob = alice2.create_contact(bob)
-    alice2_contact_bob_snapshot = alice2_contact_bob.get_snapshot()
-    assert alice2_contact_bob_snapshot.e2ee_avail
 
     # The QR code token is synced, so alice2 must be able to handle join requests.
     logging.info("Fiona joins the group via alice2")
@@ -156,10 +137,6 @@ def test_qr_securejoin_broadcast(acf, all_devices_online):
         assert snapshot2.chat_id == chat.id
 
     def check_account(ac, contact, inviter_side, please_wait_info_msg=False):
-        # Check that the chat partner's key is known.
-        contact_snapshot = contact.get_snapshot()
-        assert contact_snapshot.e2ee_avail
-
         chat = get_broadcast(ac)
         chat_msgs = chat.get_messages()
 
@@ -183,13 +160,11 @@ def test_qr_securejoin_broadcast(acf, all_devices_online):
         hello_msg = chat_msgs.pop(0).get_snapshot()
         assert hello_msg.text == "Hello everyone!"
         assert not hello_msg.is_info
-        assert hello_msg.show_padlock
         assert hello_msg.error is None
 
         assert len(chat_msgs) == 0
 
         chat_snapshot = chat.get_full_snapshot()
-        assert chat_snapshot.is_encrypted
         assert chat_snapshot.name == "Broadcast channel!"
         if inviter_side:
             assert chat_snapshot.chat_type == ChatType.OUT_BROADCAST
@@ -448,10 +423,6 @@ def test_qr_join_chat_with_pending_bobstate_issue4894(acf):
     ac1.remove()
     logging.info("ac2 now has pending bobstate but ac1 is shutoff")
 
-    # we meanwhile expect the ac3/ac2 setup-contact started in the beginning to have completed
-    assert ac3.create_contact(ac2).get_snapshot().e2ee_avail
-    assert ac2.create_contact(ac3).get_snapshot().e2ee_avail
-
     logging.info("ac3: create a group VG with ac2")
     vg = ac3.create_group("ac3-created")
     vg.add_contact(ac3.create_contact(ac2))
@@ -568,9 +539,6 @@ def test_securejoin_after_contact_resetup(acf) -> None:
     qr_code = ac1.get_qr_code()
     ac2.secure_join(qr_code)
     ac2.wait_for_securejoin_joiner_success()
-
-    ac2_contact_ac1 = ac2.create_contact(ac1, "")
-    assert ac2_contact_ac1.get_snapshot().e2ee_avail
 
     # ac1 resetups the account.
     ac1 = acf.resetup_account(ac1)
