@@ -1167,6 +1167,7 @@ async fn test_make_n_import_vcard() -> Result<()> {
     let mut tcm = TestContextManager::new();
     let alice = &tcm.alice().await;
     let bob = &tcm.bob().await;
+    let fiona = &tcm.fiona().await;
     bob.set_config(Config::Displayname, Some("Bob")).await?;
     bob.set_config(
         Config::Selfstatus,
@@ -1186,17 +1187,24 @@ async fn test_make_n_import_vcard() -> Result<()> {
     let bob_id = alice.recv_msg(&sent_msg).await.from_id;
     let bob_contact = Contact::get_by_id(alice, bob_id).await?;
     let key_base64 = bob_contact.public_key(alice).await?.unwrap().to_base64();
-    let fiona_id = Contact::create(alice, "Fiona", "fiona@example.net").await?;
+    let fiona_id = alice.add_or_lookup_contact_id(fiona).await;
+    let fiona_key_base64 = Contact::get_by_id(alice, fiona_id)
+        .await?
+        .public_key(alice)
+        .await?
+        .unwrap()
+        .to_base64();
+    let paul_id = Contact::create(alice, "Paul", "paul@example.net").await?;
 
     assert_eq!(make_vcard(alice, &[]).await?, "".to_string());
 
     let t0 = time();
-    let vcard = make_vcard(alice, &[bob_id, fiona_id]).await?;
+    let vcard = make_vcard(alice, &[bob_id, fiona_id, paul_id]).await?;
     let t1 = time();
     // Just test that it's parsed as expected, `deltachat_contact_tools` crate has tests on the
     // exact format.
     let contacts = contact_tools::parse_vcard(&vcard);
-    assert_eq!(contacts.len(), 2);
+    assert_eq!(contacts.len(), 3);
     assert_eq!(contacts[0].addr, bob_addr);
     assert_eq!(contacts[0].authname, "Bob".to_string());
     assert_eq!(*contacts[0].key.as_ref().unwrap(), key_base64);
@@ -1206,16 +1214,21 @@ async fn test_make_n_import_vcard() -> Result<()> {
     assert!(t0 <= timestamp && timestamp <= t1);
     assert_eq!(contacts[1].addr, "fiona@example.net".to_string());
     assert_eq!(contacts[1].authname, "".to_string());
-    assert_eq!(contacts[1].key, None);
+    assert_eq!(*contacts[1].key.as_ref().unwrap(), fiona_key_base64);
     assert_eq!(contacts[1].profile_image, None);
     assert_eq!(contacts[1].biography, None);
     let timestamp = *contacts[1].timestamp.as_ref().unwrap();
     assert!(t0 <= timestamp && timestamp <= t1);
+    assert_eq!(contacts[2].addr, "paul@example.net".to_string());
+    assert_eq!(contacts[2].key, None);
 
     let alice = &TestContext::new_alice().await;
     alice.evtracker.clear_events();
     let contact_ids = import_vcard(alice, &vcard).await?;
     assert_eq!(contact_ids.len(), 2);
+    alice
+        .assert_warn("import_vcard_contact() failed for paul@example.net")
+        .await;
     for _ in 0..contact_ids.len() {
         alice
             .evtracker
@@ -1261,7 +1274,7 @@ async fn test_make_n_import_vcard() -> Result<()> {
     assert_eq!(contacts.len(), 1);
     assert_eq!(contacts[0].addr, "fiona@example.net");
     assert_eq!(contacts[0].authname, "".to_string());
-    assert_eq!(contacts[0].key, None);
+    assert_eq!(*contacts[0].key.as_ref().unwrap(), fiona_key_base64);
     assert_eq!(contacts[0].profile_image, None);
     assert_eq!(contacts[0].biography, None);
     assert!(contacts[0].timestamp.is_ok());

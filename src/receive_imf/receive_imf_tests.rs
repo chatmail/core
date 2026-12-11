@@ -2277,68 +2277,52 @@ async fn test_references() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_receive_vcard() -> Result<()> {
     let mut tcm = TestContextManager::new();
-    let alice = tcm.alice().await;
-    let bob = tcm.bob().await;
+    let alice = &tcm.alice().await;
+    let bob = &tcm.bob().await;
+    let fiona = &tcm.fiona().await;
+    fiona.set_config(Config::Displayname, Some("Fiona")).await?;
+    let fiona_vcard = contact::make_vcard(fiona, &[ContactId::SELF]).await?;
+    let no_key_vcard = "BEGIN:VCARD\n\
+        VERSION:4.0\n\
+        FN:Claire\n\
+        EMAIL;TYPE=work:claire@example.org\n\
+        END:VCARD";
+    let no_addr_vcard = "BEGIN:VCARD\n\
+        VERSION:4.0\n\
+        FN:Claire\n\
+        END:VCARD";
 
-    async fn test(
-        alice: &TestContext,
-        bob: &TestContext,
-        vcard_contains_address: bool,
-        viewtype: Viewtype,
-    ) -> Result<()> {
-        let mut msg = Message::new(viewtype);
-        msg.set_file_from_bytes(
-            alice,
-            "claire.vcf",
-            format!(
-                "BEGIN:VCARD\n\
-                VERSION:4.0\n\
-                FN:Claire\n\
-                {}\
-                END:VCARD",
-                if vcard_contains_address {
-                    "EMAIL;TYPE=work:claire@example.org\n"
-                } else {
-                    ""
-                }
-            )
-            .as_bytes(),
-        )
-        .unwrap();
-
-        let alice_bob_chat = alice.create_chat(bob).await;
-        let sent = alice.send_msg(alice_bob_chat.id, &mut msg).await;
-        let rcvd = bob.recv_msg(&sent).await;
-        let sent = Message::load_from_db(alice, sent.sender_msg_id).await?;
-
-        if vcard_contains_address {
-            assert_eq!(sent.viewtype, Viewtype::Vcard);
-            assert_eq!(sent.get_summary_text(alice).await, "👤 Claire");
-            assert_eq!(rcvd.viewtype, Viewtype::Vcard);
-            assert_eq!(rcvd.get_summary_text(bob).await, "👤 Claire");
-        } else {
-            // VCards without an email address are not "deltachat contacts",
-            // so they are shown as files
-            assert_eq!(sent.viewtype, Viewtype::File);
-            assert_eq!(rcvd.viewtype, Viewtype::File);
-        }
-
-        let vcard = tokio::fs::read(rcvd.get_file(bob).unwrap()).await?;
-        let vcard = std::str::from_utf8(&vcard)?;
-        let parsed = deltachat_contact_tools::parse_vcard(vcard);
-        assert_eq!(parsed.len(), 1);
-        if vcard_contains_address {
-            assert_eq!(&parsed[0].addr, "claire@example.org");
-        } else {
-            assert_eq!(&parsed[0].addr, "");
-            alice.assert_warn("Not a valid DeltaChat vCard").await;
-        }
-        Ok(())
-    }
-
-    for vcard_contains_address in [true, false] {
+    for (vcard, addr) in [
+        (fiona_vcard.as_str(), "fiona@example.net"),
+        (no_key_vcard, "claire@example.org"),
+        (no_addr_vcard, ""),
+    ] {
+        let valid = addr == "fiona@example.net";
         for viewtype in [Viewtype::File, Viewtype::Vcard] {
-            test(&alice, &bob, vcard_contains_address, viewtype).await?;
+            let mut msg = Message::new(viewtype);
+            msg.set_file_from_bytes(alice, "contact.vcf", vcard.as_bytes())?;
+
+            let alice_bob_chat = alice.create_chat(bob).await;
+            let sent = alice.send_msg(alice_bob_chat.id, &mut msg).await;
+            let rcvd = bob.recv_msg(&sent).await;
+            let sent = Message::load_from_db(alice, sent.sender_msg_id).await?;
+
+            if valid {
+                assert_eq!(sent.viewtype, Viewtype::Vcard);
+                assert_eq!(sent.get_summary_text(alice).await, "👤 Fiona");
+                assert_eq!(rcvd.viewtype, Viewtype::Vcard);
+                assert_eq!(rcvd.get_summary_text(bob).await, "👤 Fiona");
+            } else {
+                assert_eq!(sent.viewtype, Viewtype::File);
+                assert_eq!(rcvd.viewtype, Viewtype::File);
+                alice.assert_warn("Not a valid DeltaChat vCard").await;
+            }
+
+            let vcard = tokio::fs::read(rcvd.get_file(bob).unwrap()).await?;
+            let vcard = std::str::from_utf8(&vcard)?;
+            let parsed = deltachat_contact_tools::parse_vcard(vcard);
+            assert_eq!(parsed.len(), 1);
+            assert_eq!(&parsed[0].addr, addr);
         }
     }
 
@@ -2350,13 +2334,9 @@ async fn test_make_n_send_vcard() -> Result<()> {
     let mut tcm = TestContextManager::new();
     let alice = &tcm.alice().await;
     let bob = &tcm.bob().await;
-    let vcard = "BEGIN:VCARD\n\
-         VERSION:4.0\n\
-         FN:Claire\n\
-         EMAIL;TYPE=work:claire@example.org\n\
-         END:VCARD";
-    let contact_ids = contact::import_vcard(alice, vcard).await?;
-    assert_eq!(contact_ids.len(), 1);
+    let fiona = &tcm.fiona().await;
+    fiona.set_config(Config::Displayname, Some("Fiona")).await?;
+    let contact_ids = vec![alice.add_or_lookup_contact_id(fiona).await];
 
     let mut msg = Message::new(Viewtype::File);
     msg.make_vcard(alice, &contact_ids).await?;
@@ -2367,15 +2347,15 @@ async fn test_make_n_send_vcard() -> Result<()> {
     let sent = Message::load_from_db(alice, sent.sender_msg_id).await?;
 
     assert_eq!(sent.viewtype, Viewtype::Vcard);
-    assert_eq!(sent.get_summary_text(alice).await, "👤 Claire");
+    assert_eq!(sent.get_summary_text(alice).await, "👤 Fiona");
     assert_eq!(rcvd.viewtype, Viewtype::Vcard);
-    assert_eq!(rcvd.get_summary_text(bob).await, "👤 Claire");
+    assert_eq!(rcvd.get_summary_text(bob).await, "👤 Fiona");
 
     let vcard = tokio::fs::read(rcvd.get_file(bob).unwrap()).await?;
     let vcard = std::str::from_utf8(&vcard)?;
     let parsed = deltachat_contact_tools::parse_vcard(vcard);
     assert_eq!(parsed.len(), 1);
-    assert_eq!(&parsed[0].addr, "claire@example.org");
+    assert_eq!(&parsed[0].addr, "fiona@example.net");
 
     Ok(())
 }

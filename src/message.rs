@@ -2261,7 +2261,7 @@ pub(crate) fn get_vcard_summary(vcard: &[u8]) -> Option<String> {
     let [c] = &contacts[..] else {
         return None;
     };
-    if !deltachat_contact_tools::may_be_valid_addr(&c.addr) {
+    if !deltachat_contact_tools::may_be_valid_addr(&c.addr) || c.key.is_none() {
         return None;
     }
     Some(c.display_name().to_string())
