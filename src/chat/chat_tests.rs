@@ -6723,3 +6723,19 @@ async fn test_long_html_message() -> Result<()> {
 
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_mailinglist_loaded_as_group() -> Result<()> {
+    let t = TestContext::new_alice().await;
+    let row_id = t
+        .sql
+        .insert(
+            "INSERT INTO chats (type, name, grpid) VALUES (?, 'List', 'list@example.org')",
+            (Chattype::Mailinglist,),
+        )
+        .await?;
+    let chat = Chat::load_from_db(&t, ChatId::new(u32::try_from(row_id)?)).await?;
+    assert_eq!(chat.get_type(), Chattype::Group);
+    assert_eq!(chat.can_send(&t).await?, false);
+    Ok(())
+}

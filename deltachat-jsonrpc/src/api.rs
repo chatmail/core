@@ -1729,11 +1729,8 @@ impl CommandApi {
 
     /// Returns ids of known and unblocked contacts.
     ///
-    /// By default, key-contacts are listed.
-    ///
     /// * `list_flags` - A combination of flags:
     ///   - `DC_GCL_ADD_SELF` - Add SELF unless filtered by other parameters.
-    ///   - `DC_GCL_ADDRESS` - List address-contacts instead of key-contacts.
     /// * `query` - A string to filter the list.
     async fn get_contact_ids(
         &self,

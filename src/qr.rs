@@ -8,7 +8,6 @@ pub use dclogin_scheme::LoginOptions;
 pub(crate) use dclogin_scheme::login_param_from_login_qr;
 use deltachat_contact_tools::{ContactAddress, addr_normalize, may_be_valid_addr};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, percent_encode};
-use regex::regex;
 use serde::Deserialize;
 
 use crate::autorelay::login_param_from_host;
@@ -29,10 +28,6 @@ const IDELTACHAT_NOSLASH_SCHEME: &str = "https://i.delta.chat#";
 const DCACCOUNT_SCHEME: &str = "DCACCOUNT:";
 pub(super) const DCLOGIN_SCHEME: &str = "DCLOGIN:";
 const TG_SOCKS_SCHEME: &str = "https://t.me/socks";
-const MAILTO_SCHEME: &str = "mailto:";
-const MATMSG_SCHEME: &str = "MATMSG:";
-const VCARD_SCHEME: &str = "BEGIN:VCARD";
-const SMTP_SCHEME: &str = "SMTP:";
 const HTTPS_SCHEME: &str = "https://";
 const SHADOWSOCKS_SCHEME: &str = "ss://";
 
@@ -126,14 +121,6 @@ pub enum Qr {
         is_v3: bool,
     },
 
-    /// Contact fingerprint matches.
-    ///
-    /// Ask the user if they want to start chatting.
-    FprOk {
-        /// Contact ID.
-        contact_id: ContactId,
-    },
-
     /// Ask the user if they want to create an account on the given domain.
     Account {
         /// Server domain name.
@@ -172,18 +159,6 @@ pub enum Qr {
 
         /// Port extracted from the URL to display in the UI.
         port: u16,
-    },
-
-    /// Contact address is scanned.
-    ///
-    /// Optionally, a draft message could be provided.
-    /// Ask the user if they want to start chatting.
-    Addr {
-        /// Contact ID.
-        contact_id: ContactId,
-
-        /// Draft message.
-        draft: Option<String>,
     },
 
     /// URL scanned.
@@ -372,14 +347,6 @@ pub async fn check_qr(context: &Context, qr: &str) -> Result<Qr> {
     } else if starts_with_ignore_case(qr, DCBACKUP_SCHEME_PREFIX) {
         let qr_fixed = fix_add_second_device_qr(qr);
         decode_backup2(&qr_fixed)?
-    } else if qr.starts_with(MAILTO_SCHEME) {
-        decode_mailto(context, qr).await?
-    } else if qr.starts_with(SMTP_SCHEME) {
-        decode_smtp(context, qr).await?
-    } else if qr.starts_with(MATMSG_SCHEME) {
-        decode_matmsg(context, qr).await?
-    } else if qr.starts_with(VCARD_SCHEME) {
-        decode_vcard(context, qr).await?
     } else if let Ok(url) = url::Url::parse(qr) {
         match url.scheme() {
             "socks5" => Qr::Proxy {
@@ -642,20 +609,7 @@ async fn decode_openpgp(context: &Context, qr: &str) -> Result<Qr> {
             })
         }
     } else {
-        let fingerprint = fingerprint.hex();
-        let contact_id: Option<ContactId> = context
-            .sql
-            .query_get_value(
-                "SELECT id FROM contacts WHERE fingerprint=?",
-                (fingerprint,),
-            )
-            .await?;
-
-        let Some(contact_id) = contact_id else {
-            bail!("Contact matching the fingerprint is not found");
-        };
-
-        Ok(Qr::FprOk { contact_id })
+        bail!("No invitation found. Maybe you or your chat partner need to update Delta Chat");
     }
 }
 
@@ -978,140 +932,6 @@ pub async fn set_config_from_qr(context: &Context, qr: &str) -> Result<()> {
     }
 
     Ok(())
-}
-
-/// Extract address for the mailto scheme.
-///
-/// Scheme: `mailto:addr...?subject=...&body=..`
-async fn decode_mailto(context: &Context, qr: &str) -> Result<Qr> {
-    let payload = qr
-        .get(MAILTO_SCHEME.len()..)
-        .context("Invalid mailto: scheme")?;
-
-    let (addr, query) = payload.split_once('?').unwrap_or((payload, ""));
-
-    let param: BTreeMap<&str, &str> = query
-        .split('&')
-        .filter_map(|s| {
-            if let [key, value] = s.splitn(2, '=').collect::<Vec<_>>()[..] {
-                Some((key, value))
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    let subject = if let Some(subject) = param.get("subject") {
-        subject.to_string()
-    } else {
-        "".to_string()
-    };
-    let draft = if let Some(body) = param.get("body") {
-        if subject.is_empty() {
-            body.to_string()
-        } else {
-            subject + "\n" + body
-        }
-    } else {
-        subject
-    };
-    let draft = draft.replace('+', "%20"); // sometimes spaces are encoded as `+`
-    let draft = match percent_decode_str(&draft).decode_utf8() {
-        Ok(decoded_draft) => decoded_draft.to_string(),
-        Err(_err) => draft,
-    };
-
-    let addr = normalize_address(addr)?;
-    let name = "";
-    Qr::from_address(
-        context,
-        name,
-        &addr,
-        if draft.is_empty() { None } else { Some(draft) },
-    )
-    .await
-}
-
-/// Extract address for the smtp scheme.
-///
-/// Scheme: `SMTP:addr...:subject...:body...`
-async fn decode_smtp(context: &Context, qr: &str) -> Result<Qr> {
-    let payload = qr.get(SMTP_SCHEME.len()..).context("Invalid SMTP scheme")?;
-
-    let (addr, _rest) = payload
-        .split_once(':')
-        .context("Invalid SMTP scheme payload")?;
-    let addr = normalize_address(addr)?;
-    let name = "";
-    Qr::from_address(context, name, &addr, None).await
-}
-
-/// Extract address for the matmsg scheme.
-///
-/// Scheme: `MATMSG:TO:addr...;SUB:subject...;BODY:body...;`
-///
-/// There may or may not be linebreaks after the fields.
-#[expect(clippy::arithmetic_side_effects)]
-async fn decode_matmsg(context: &Context, qr: &str) -> Result<Qr> {
-    // Does not work when the text `TO:` is used in subject/body _and_ TO: is not the first field.
-    // we ignore this case.
-    let addr = if let Some(to_index) = qr.find("TO:") {
-        let addr = qr.get(to_index + 3..).unwrap_or_default().trim();
-        if let Some(semi_index) = addr.find(';') {
-            addr.get(..semi_index).unwrap_or_default().trim()
-        } else {
-            addr
-        }
-    } else {
-        bail!("Invalid MATMSG found");
-    };
-
-    let addr = normalize_address(addr)?;
-    let name = "";
-    Qr::from_address(context, name, &addr, None).await
-}
-
-/// Extract address for the vcard scheme.
-///
-/// Scheme: `VCARD:BEGIN\nN:last name;first name;...;\nEMAIL;<type>:addr...;`
-async fn decode_vcard(context: &Context, qr: &str) -> Result<Qr> {
-    let name = regex!(r"(?m)^N:([^;]*);([^;\n]*)")
-        .captures(qr)
-        .and_then(|caps| {
-            let last_name = caps.get(1)?.as_str().trim();
-            let first_name = caps.get(2)?.as_str().trim();
-
-            Some(format!("{first_name} {last_name}"))
-        })
-        .unwrap_or_default();
-
-    let addr = if let Some(cap) = regex!(r"(?m)^EMAIL([^:\n]*):([^;\n]*)")
-        .captures(qr)
-        .and_then(|caps| caps.get(2))
-    {
-        normalize_address(cap.as_str().trim())?
-    } else {
-        bail!("Bad e-mail address");
-    };
-
-    Qr::from_address(context, &name, &addr, None).await
-}
-
-impl Qr {
-    /// Creates a new scanned QR code of a contact address.
-    ///
-    /// May contain a message draft.
-    pub async fn from_address(
-        context: &Context,
-        name: &str,
-        addr: &str,
-        draft: Option<String>,
-    ) -> Result<Self> {
-        let addr = ContactAddress::new(addr)?;
-        let (contact_id, _) =
-            Contact::add_or_lookup(context, name, &addr, Origin::UnhandledQrScan).await?;
-        Ok(Qr::Addr { contact_id, draft })
-    }
 }
 
 /// URL decodes a given address, does basic email validation on the result.

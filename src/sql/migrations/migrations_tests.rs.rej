@@ -1,0 +1,9 @@
+diff a/src/sql/migrations/migrations_tests.rs b/src/sql/migrations/migrations_tests.rs	(rejected hunks)
+@@ -3,7 +3,6 @@
+ use crate::chat::Chat;
+ use crate::chat::ChatId;
+ use crate::config::Config;
+-use crate::constants;
+ use crate::constants::Chattype;
+ use crate::contact::Contact;
+ use crate::contact::ContactId;

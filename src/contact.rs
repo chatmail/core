@@ -804,9 +804,6 @@ impl Contact {
     /// We assume, the contact name, if any, is entered by the user and is used "as is" therefore,
     /// normalize() is *not* called for the name. If the contact is blocked, it is unblocked.
     ///
-    /// To add a number of contacts, see `add_address_book()` which is much faster for adding
-    /// a bunch of addresses.
-    ///
     /// May result in a `#DC_EVENT_CONTACTS_CHANGED` event.
     pub async fn create(context: &Context, name: &str, addr: &str) -> Result<ContactId> {
         Self::create_ext(context, Sync, name, addr).await
@@ -1154,65 +1151,12 @@ VALUES (?, ?, ?, ?, ?, ?)
         Ok((contact_id, sth_modified))
     }
 
-    /// Add a number of contacts.
-    ///
-    /// Typically used to add the whole address book from the OS. As names here are typically not
-    /// well formatted, we call `normalize()` for each name given.
-    ///
-    /// No email-address is added twice.
-    /// Trying to add email-addresses that are already in the contact list,
-    /// results in updating the name unless the name was changed manually by the user.
-    /// If any email-address or any name is really updated,
-    /// the event `DC_EVENT_CONTACTS_CHANGED` is sent.
-    ///
-    /// To add a single contact entered by the user, you should prefer `Contact::create`,
-    /// however, for adding a bunch of addresses, this function is much faster.
-    ///
-    /// The `addr_book` is a multiline string in the format `Name one\nAddress one\nName two\nAddress two`.
-    ///
-    /// Returns the number of modified contacts.
-    #[expect(clippy::arithmetic_side_effects)]
-    pub async fn add_address_book(context: &Context, addr_book: &str) -> Result<usize> {
-        let mut modify_cnt = 0;
-
-        for (name, addr) in split_address_book(addr_book) {
-            let (name, addr) = sanitize_name_and_addr(name, addr);
-            match ContactAddress::new(&addr) {
-                Ok(addr) => {
-                    match Contact::add_or_lookup(context, &name, &addr, Origin::AddressBook).await {
-                        Ok((_, modified)) => {
-                            if modified != Modifier::None {
-                                modify_cnt += 1
-                            }
-                        }
-                        Err(err) => {
-                            warn!(
-                                context,
-                                "Failed to add address {} from address book: {}", addr, err
-                            );
-                        }
-                    }
-                }
-                Err(err) => {
-                    warn!(context, "{:#}.", err);
-                }
-            }
-        }
-        if modify_cnt > 0 {
-            context.emit_event(EventType::ContactsChanged(None));
-        }
-
-        Ok(modify_cnt)
-    }
-
     /// Returns known and unblocked contacts.
     ///
     /// To get information about a single contact, see get_contact().
-    /// By default, key-contacts are listed.
     ///
     /// * `listflags` - A combination of flags:
     ///   - `DC_GCL_ADD_SELF` - Add SELF unless filtered by other parameters.
-    ///   - `DC_GCL_ADDRESS` - List address-contacts instead of key-contacts.
     /// * `query` - A string to filter the list.
     pub async fn get_all(
         context: &Context,
@@ -1227,7 +1171,6 @@ VALUES (?, ?, ?, ?, ?, ?)
         let mut add_self = false;
         let mut ret = Vec::new();
         let flag_add_self = (listflags & constants::DC_GCL_ADD_SELF) != 0;
-        let flag_address = (listflags & constants::DC_GCL_ADDRESS) != 0;
         let minimal_origin = if context.get_config_bool(Config::Bot).await?
             || query.is_some_and(may_be_valid_addr)
         {
@@ -1244,7 +1187,7 @@ VALUES (?, ?, ?, ?, ?, ?)
                     "
 SELECT c.id, c.addr FROM contacts c
 WHERE c.id>?
-    AND (c.fingerprint='')=?
+    AND c.fingerprint<>''
     AND c.origin>=?
     AND c.blocked=0
     AND (IFNULL(c.name_normalized,IIF(c.name='',c.authname,c.name)) LIKE ? OR c.addr LIKE ?)
@@ -1252,7 +1195,6 @@ ORDER BY c.origin>=? DESC, c.last_seen DESC, c.id DESC
                     ",
                     (
                         ContactId::LAST_SPECIAL,
-                        flag_address,
                         minimal_origin,
                         &s3str_like_cmd,
                         &query_lowercased,
@@ -1299,16 +1241,11 @@ ORDER BY c.origin>=? DESC, c.last_seen DESC, c.id DESC
                 .query_map(
                     "SELECT id, addr FROM contacts
                  WHERE id>?
-                 AND (fingerprint='')=?
+                 AND fingerprint<>''
                  AND origin>=?
                  AND blocked=0
                  ORDER BY origin>=? DESC, last_seen DESC, id DESC",
-                    (
-                        ContactId::LAST_SPECIAL,
-                        flag_address,
-                        minimal_origin,
-                        Origin::CreateChat,
-                    ),
+                    (ContactId::LAST_SPECIAL, minimal_origin, Origin::CreateChat),
                     |row| {
                         let id: ContactId = row.get(0)?;
                         let addr: String = row.get(1)?;
@@ -1964,18 +1901,6 @@ pub(crate) async fn update_last_seen(
 
 fn cat_fingerprint(ret: &mut String, name: &str, fingerprint: &str) {
     *ret += &format!("\n\n{name}:\n{fingerprint}");
-}
-
-fn split_address_book(book: &str) -> Vec<(&str, &str)> {
-    book.lines()
-        .collect::<Vec<&str>>()
-        .chunks(2)
-        .filter_map(|chunk| {
-            let name = chunk.first()?;
-            let addr = chunk.get(1)?;
-            Some((*name, *addr))
-        })
-        .collect()
 }
 
 #[derive(Debug)]

@@ -191,7 +191,6 @@ def test_account(acf) -> None:
     # get_contact_by_addr() can lookup a key contact by address:
     bob_contact = alice.get_contact_by_addr(bob_addr).get_snapshot()
     assert bob_contact.display_name == "Bob"
-    assert bob_contact.is_key_contact
     assert alice.get_contacts()
     assert alice.get_contacts(snapshot=True)
     assert alice.self_contact
@@ -727,7 +726,6 @@ def test_import_export_keys(acf, tmp_path) -> None:
     snapshot.chat.send_text("Hello Alice!")
     snapshot = alice.wait_for_incoming_msg().get_snapshot()
     assert snapshot.text == "Hello Alice!"
-    assert snapshot.show_padlock
 
 
 def test_openrpc_command_line() -> None:
@@ -778,8 +776,7 @@ def test_mdn_doesnt_break_autocrypt(acf) -> None:
     bob_chat_alice.accept()
     bob_chat_alice.send_text("Hello Alice!")
     message = alice.wait_for_incoming_msg()
-    snapshot = message.get_snapshot()
-    assert snapshot.show_padlock
+    assert message.get_snapshot().text == "Hello Alice!"
 
     # Alice reads Bob's message.
     message.mark_seen()
@@ -788,7 +785,7 @@ def test_mdn_doesnt_break_autocrypt(acf) -> None:
     # Bob sends a message to Alice, it should also be encrypted.
     bob_chat_alice.send_text("Hi Alice!")
     snapshot = alice.wait_for_incoming_msg().get_snapshot()
-    assert snapshot.show_padlock
+    assert snapshot.text == "Hi Alice!"
 
 
 @pytest.mark.parametrize("n_accounts", [3, 2])
