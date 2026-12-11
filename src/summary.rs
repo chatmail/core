@@ -105,10 +105,7 @@ impl Summary {
             } else {
                 Some(SummaryPrefix::Me(stock_str::self_msg(context)))
             }
-        } else if chat.typ == Chattype::Group
-            || chat.typ == Chattype::Mailinglist
-            || chat.is_self_talk()
-        {
+        } else if chat.typ == Chattype::Group || chat.is_self_talk() {
             if msg.is_info() || contact.is_none() {
                 None
             } else {

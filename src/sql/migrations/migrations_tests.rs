@@ -3,7 +3,6 @@ use crate::chat;
 use crate::chat::Chat;
 use crate::chat::ChatId;
 use crate::config::Config;
-use crate::constants;
 use crate::constants::Chattype;
 use crate::contact::Contact;
 use crate::contact::ContactId;

@@ -681,16 +681,9 @@ impl Context {
         let chat_id = instance.chat_id;
 
         if from_id != ContactId::SELF && !chat::is_contact_in_chat(self, chat_id, from_id).await? {
-            let chat_type: Chattype = self
-                .sql
-                .query_get_value("SELECT type FROM chats WHERE id=?", (chat_id,))
-                .await?
-                .with_context(|| format!("Chat type for chat {chat_id} not found"))?;
-            if chat_type != Chattype::Mailinglist {
-                bail!(
-                    "receive_status_update: status sender {from_id} is not a member of chat {chat_id}"
-                )
-            }
+            bail!(
+                "receive_status_update: status sender {from_id} is not a member of chat {chat_id}"
+            )
         }
 
         let updates: StatusUpdates = serde_json::from_str(json)?;

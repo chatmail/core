@@ -222,7 +222,7 @@ impl From<Chattype> for JsonrpcChatType {
     fn from(chattype: Chattype) -> Self {
         match chattype {
             Chattype::Single => JsonrpcChatType::Single,
-            Chattype::Group | Chattype::Mailinglist => JsonrpcChatType::Group,
+            Chattype::Group => JsonrpcChatType::Group,
             Chattype::OutBroadcast => JsonrpcChatType::OutBroadcast,
             Chattype::InBroadcast => JsonrpcChatType::InBroadcast,
         }

@@ -1280,20 +1280,15 @@ ORDER BY c.origin>=? DESC, c.last_seen DESC, c.id DESC
         context
             .sql
             .transaction(move |transaction| {
-                let mut stmt = transaction.prepare(
-                    "SELECT name, grpid, type FROM chats WHERE (type=? OR type=?) AND blocked=?",
-                )?;
-                let rows = stmt.query_map(
-                    (Chattype::Mailinglist, Chattype::InBroadcast, Blocked::Yes),
-                    |row| {
-                        let name: String = row.get(0)?;
-                        let grpid: String = row.get(1)?;
-                        let typ: Chattype = row.get(2)?;
-                        Ok((name, grpid, typ))
-                    },
-                )?;
+                let mut stmt = transaction
+                    .prepare("SELECT name, grpid FROM chats WHERE type=? AND blocked=?")?;
+                let rows = stmt.query_map((Chattype::InBroadcast, Blocked::Yes), |row| {
+                    let name: String = row.get(0)?;
+                    let grpid: String = row.get(1)?;
+                    Ok((name, grpid))
+                })?;
                 let blocked_mailinglists = rows.collect::<std::result::Result<Vec<_>, _>>()?;
-                for (name, grpid, typ) in blocked_mailinglists {
+                for (name, grpid) in blocked_mailinglists {
                     let count = transaction.query_row(
                         "SELECT COUNT(id) FROM contacts WHERE addr=?",
                         [&grpid],
@@ -1306,13 +1301,9 @@ ORDER BY c.origin>=? DESC, c.last_seen DESC, c.id DESC
                         transaction.execute("INSERT INTO contacts (addr) VALUES (?)", [&grpid])?;
                     }
 
-                    let fingerprint = if typ == Chattype::InBroadcast {
-                        // Set some fingerprint so that is_pgp_contact() returns true,
-                        // and the contact isn't marked with a letter icon.
-                        "Blocked_broadcast"
-                    } else {
-                        ""
-                    };
+                    // Set some fingerprint so that is_pgp_contact() returns true,
+                    // and the contact isn't marked with a letter icon.
+                    let fingerprint = "Blocked_broadcast";
                     // Always do an update in case the blocking is reset or name is changed.
                     transaction.execute(
                         "
