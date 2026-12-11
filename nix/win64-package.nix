@@ -39,7 +39,19 @@ naerskWin.buildPackage {
     "-C"
     "linker=${targetCc}"
     "-L"
+    "native=${pkgs.pkgsCross.mingwW64.windows.mcfgthreads}/lib"
+    "-L"
     "native=${pkgsWin64.windows.pthreads}/lib"
+    "-C"
+    "link-arg=-Wl,-Bstatic"
+    "-C"
+    "link-arg=-lmcfgthread"
+    "-C"
+    "link-arg=-Wl,-Bdynamic"
+    "-C"
+    "link-arg=-lntdll"
+    "-C"
+    "link-arg=-lkernel32"
   ];
 
   CC = "${targetCc}";
