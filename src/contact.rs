@@ -447,14 +447,11 @@ async fn import_vcard_contact(context: &Context, contact: &VcardContact) -> Resu
             .ok()
     });
 
-    let fingerprint = if let Some(public_key) = key {
-        import_public_key(context, &public_key)
-            .await
-            .context("Failed to import public key from vCard")?;
-        public_key.dc_fingerprint().hex()
-    } else {
-        String::new()
-    };
+    let public_key = key.context("vCard contact has no valid key")?;
+    import_public_key(context, &public_key)
+        .await
+        .context("Failed to import public key from vCard")?;
+    let fingerprint = public_key.dc_fingerprint().hex();
 
     let (id, modified) =
         match Contact::add_or_lookup_ext(context, &contact.authname, &addr, &fingerprint, origin)

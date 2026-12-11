@@ -2211,6 +2211,7 @@ char*           dc_make_vcard                (dc_context_t* context, uint32_t co
  * @param context The context object.
  * @param vcard vCard contents.
  * @return Returns the IDs of the contacts in the order they appear in the vCard.
+ *         Contacts without a valid key are skipped.
  *         Must be dc_array_unref()'d after usage.
  */
 dc_array_t*     dc_import_vcard              (dc_context_t* context, const char* vcard);
@@ -5365,8 +5366,9 @@ int64_t         dc_lot_get_timestamp     (const dc_lot_t* lot);
 #define DC_MSG_WEBXDC    80
 
 /**
- * Message containing shared contacts represented as a vCard (virtual contact file)
- * with email addresses and possibly other fields.
+ * Message containing a shared contact represented as a vCard (virtual contact file)
+ * with email address, key and possibly other fields.
+ * Other vCards are received and sent as #DC_MSG_FILE.
  */
 #define DC_MSG_VCARD     90
 

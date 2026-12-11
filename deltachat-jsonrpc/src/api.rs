@@ -1863,6 +1863,7 @@ impl CommandApi {
     /// Imports contacts from a vCard file located at the given path.
     ///
     /// Returns the ids of created/modified contacts in the order they appear in the vCard.
+    /// Contacts without a valid key are skipped.
     async fn import_vcard(&self, account_id: u32, path: String) -> Result<Vec<u32>> {
         let ctx = self.get_context(account_id).await?;
         let vcard = tokio::fs::read(Path::new(&path)).await?;
@@ -1877,6 +1878,7 @@ impl CommandApi {
     /// Imports contacts from a vCard.
     ///
     /// Returns the ids of created/modified contacts in the order they appear in the vCard.
+    /// Contacts without a valid key are skipped.
     async fn import_vcard_contents(&self, account_id: u32, vcard: String) -> Result<Vec<u32>> {
         let ctx = self.get_context(account_id).await?;
         Ok(deltachat::contact::import_vcard(&ctx, &vcard)
