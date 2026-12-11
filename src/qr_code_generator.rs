@@ -1,6 +1,6 @@
 //! # QR code generation module.
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;
 use qrcodegen::{QrCode, QrCodeEcc};
 
@@ -10,6 +10,7 @@ use crate::color::color_int_to_hex_string;
 use crate::config::Config;
 use crate::contact::{Contact, ContactId};
 use crate::context::Context;
+use crate::log::LogExt;
 use crate::qr::{self, Qr};
 use crate::securejoin;
 use crate::stock_str::{self, backup_transfer_qr};
@@ -121,7 +122,10 @@ async fn get_overlay(context: &Context, qrcode_content: &str) -> Result<Overlay>
         ) => {
             let contact = Contact::get_by_id(context, contact_id).await?;
             let name = match contact_id {
-                ContactId::SELF => self_info(context).await?.1,
+                ContactId::SELF => context
+                    .get_config(Config::Displayname)
+                    .await?
+                    .unwrap_or_else(|| contact.get_addr().to_string()),
                 _ => contact.get_display_name().to_string(),
             };
             (
@@ -136,7 +140,11 @@ async fn get_overlay(context: &Context, qrcode_content: &str) -> Result<Overlay>
     };
     Ok(Overlay::Avatar {
         image: match image {
-            Some(path) => Some(tokio::fs::read(path).await?),
+            Some(path) => tokio::fs::read(path)
+                .await
+                .context("Cannot read avatar for QR code")
+                .log_err(context)
+                .ok(),
             None => None,
         },
         fallback_color: color_int_to_hex_string(color),
@@ -550,8 +558,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_create_qr_svg() -> Result<()> {
-        let t = &TestContextManager::new().alice().await;
-        let svg = create_qr_svg(t, "this is a test QR code \" < > &").await?;
+        let mut tcm = TestContextManager::new();
+        let alice = &tcm.alice().await;
+        let svg = create_qr_svg(alice, "this is a test QR code \" < > &").await?;
         assert!(svg.starts_with("<svg"));
         assert!(svg.ends_with("</svg>"));
         Ok(())
@@ -628,7 +637,8 @@ mod tests {
     /// The own contact QR code shows the own avatar, never the "Saved Messages" icon.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_get_overlay_not_using_saved_messages_icon() -> Result<()> {
-        let alice = &TestContextManager::new().alice().await;
+        let mut tcm = TestContextManager::new();
+        let alice = &tcm.alice().await;
         let saved_messages_chat = alice.get_self_chat().await;
         assert!(
             saved_messages_chat
@@ -658,6 +668,33 @@ mod tests {
             panic!("own contact QR code has no avatar");
         };
         assert_eq!(image, Some(avatar));
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_get_overlay_cannot_read_avatar() -> Result<()> {
+        let mut tcm = TestContextManager::new();
+        let alice = &tcm.alice().await;
+        let file = alice.dir.path().join("avatar.png");
+        tokio::fs::write(&file, include_bytes!("../test-data/image/avatar64x64.png")).await?;
+        alice
+            .set_config(Config::Selfavatar, Some(file.to_str().unwrap()))
+            .await?;
+        tokio::fs::remove_file(alice.get_config(Config::Selfavatar).await?.unwrap()).await?;
+
+        let qr = securejoin::get_securejoin_qr(alice, None).await?;
+        let overlay = get_overlay(alice, &qr).await?; // A missing avatar must not make QR code fail
+        alice.assert_warn("Cannot read avatar for QR code").await;
+        assert!(matches!(
+            overlay,
+            Overlay::Avatar {
+                image: None,
+                fallback_letter: 'a',
+                ..
+            }
+        ));
+        assert!(create_qr_svg(alice, &qr).await.is_ok());
+        alice.assert_warn("Cannot read avatar for QR code").await;
         Ok(())
     }
 
