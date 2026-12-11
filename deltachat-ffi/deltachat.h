@@ -2103,6 +2103,10 @@ int             dc_may_be_valid_addr         (const char* addr);
 
 
 /**
+ * Deprecated 2026-12. UIs should not offer to create a contact by email address
+ * and should not support mailto: links.
+ * This API is about to be removed.
+ *
  * Looks up a known and unblocked contact with a given e-mail address.
  * To get a list of all known and unblocked contacts, use dc_get_contacts().
  *
@@ -2129,20 +2133,9 @@ uint32_t        dc_lookup_contact_id_by_addr (dc_context_t* context, const char*
 
 
 /**
- * Add a single contact as a result of an _explicit_ user action.
- *
- * We assume, the contact name, if any, is entered by the user and is used "as is" therefore,
- * normalize() is _not_ called for the name. If the contact is blocked, it is unblocked.
- *
- *
- * This will always create or look up an address-contact,
- * i.e. a contact identified by an email address,
- * with all messages sent to and from this contact being unencrypted.
- * If the user just clicked on an email address,
- * you should first check `lookup_contact_id_by_addr`,
- * and only if there is no contact yet, call this function here.
- *
- * May result in a #DC_EVENT_CONTACTS_CHANGED event.
+ * Deprecated 2026-12. UIs should not offer to create a contact by email address
+ * and should not support mailto: links.
+ * This API is about to be removed.
  *
  * @memberof dc_context_t
  * @param context The context object.
