@@ -218,7 +218,10 @@ impl Sql {
             .await
             .context("failed to run migrations")?;
 
-        // TODO comment
+        // By downgrading, receiving a mailinglist message, and upgrading again,
+        // a user might get a chattype mailinglist=140 in the database.
+        // The following statement prevents this.
+        // When DCBACKUP_VERSION is increased to more then 5, it can be removed.
         self.execute("UPDATE chats SET type=? WHERE type=140", (Chattype::Group,))
             .await?;
 
