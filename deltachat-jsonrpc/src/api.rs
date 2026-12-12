@@ -2598,7 +2598,8 @@ impl CommandApi {
     }
 
     /// for desktop, get stickers from stickers folder,
-    /// grouped by the collection/folder they are in.
+    /// grouped by the collection/folder they are in,
+    /// most recently added first.
     async fn misc_get_stickers(&self, account_id: u32) -> Result<HashMap<String, Vec<String>>> {
         let ctx = self.get_context(account_id).await?;
         let account_folder = ctx
@@ -2626,17 +2627,28 @@ impl CommandApi {
                     || sticker_name.ends_with(".webp")
                     || sticker_name.ends_with(".gif")
                 {
-                    sticker_paths.push(
+                    let modified = sticker_entry
+                        .metadata()
+                        .await
+                        .and_then(|m| m.modified())
+                        .unwrap_or(std::time::UNIX_EPOCH);
+                    sticker_paths.push((
+                        modified,
                         sticker_entry
                             .path()
                             .to_str()
                             .map(|s| s.to_owned())
                             .context("path conversion to string failed")?,
-                    );
+                    ));
                 }
             }
             if !sticker_paths.is_empty() {
-                result.insert(pack_name, sticker_paths);
+                // Most recently added first.
+                sticker_paths.sort_unstable_by(|a, b| b.cmp(a));
+                result.insert(
+                    pack_name,
+                    sticker_paths.into_iter().map(|(_, path)| path).collect(),
+                );
             }
         }
 
