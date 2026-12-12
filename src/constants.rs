@@ -56,7 +56,6 @@ pub const DC_GCL_ADD_ALLDONE_HINT: usize = 0x04;
 pub const DC_GCL_FOR_FORWARDING: usize = 0x08;
 
 pub const DC_GCL_ADD_SELF: u32 = 0x02;
-pub const DC_GCL_ADDRESS: u32 = 0x04;
 
 // unchanged user avatars are resent to the recipients every some days
 pub(crate) const DC_RESEND_USER_AVATAR_DAYS: i64 = 14;
@@ -97,10 +96,6 @@ pub enum Chattype {
     ///
     /// Created by [`crate::chat::create_group`].
     Group = 120,
-
-    /// An (unencrypted) mailing list,
-    /// created by an incoming mailing list email.
-    Mailinglist = 140,
 
     /// Outgoing broadcast channel, called "Channel" in the UI.
     ///
@@ -198,7 +193,7 @@ mod tests {
         // values may be written to disk and must not change
         assert_eq!(Chattype::Single, Chattype::from_i32(100).unwrap());
         assert_eq!(Chattype::Group, Chattype::from_i32(120).unwrap());
-        assert_eq!(Chattype::Mailinglist, Chattype::from_i32(140).unwrap());
+        assert_eq!(Chattype::from_i32(140), None);
         assert_eq!(Chattype::OutBroadcast, Chattype::from_i32(160).unwrap());
     }
 

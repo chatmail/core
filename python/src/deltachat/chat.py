@@ -76,19 +76,14 @@ class Chat:
         """Return True if this chat is a single chat, False otherwise."""
         return lib.dc_chat_get_type(self._dc_chat) == const.DC_CHAT_TYPE_SINGLE
 
-    def is_mailinglist(self) -> bool:
-        """Return True if this chat is a mailing list, False otherwise."""
-        return lib.dc_chat_get_type(self._dc_chat) == const.DC_CHAT_TYPE_MAILINGLIST
-
     def is_broadcast(self) -> bool:
         """Return True if this chat is a broadcast list, False otherwise."""
         return lib.dc_chat_get_type(self._dc_chat) == const.DC_CHAT_TYPE_BROADCAST
 
     def is_multiuser(self) -> bool:
-        """Return True if this chat is a multi-user chat (group, mailing list or broadcast), False otherwise."""
+        """Return True if this chat is a multi-user chat (group or broadcast), False otherwise."""
         return lib.dc_chat_get_type(self._dc_chat) in (
             const.DC_CHAT_TYPE_GROUP,
-            const.DC_CHAT_TYPE_MAILINGLIST,
             const.DC_CHAT_TYPE_BROADCAST,
         )
 

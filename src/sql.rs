@@ -11,6 +11,7 @@ use tokio::sync::RwLock;
 use crate::blob::BlobObject;
 use crate::chat::{ChatId, add_device_msg};
 use crate::config::Config;
+use crate::constants::Chattype;
 use crate::context::Context;
 use crate::ephemeral::start_ephemeral_timers;
 use crate::imex::{self, BLOBS_BACKUP_NAME};
@@ -216,6 +217,13 @@ impl Sql {
         let recode_avatar = migrations::run(context, self)
             .await
             .context("failed to run migrations")?;
+
+        // By downgrading, receiving a mailinglist message, and upgrading again,
+        // a user might get a chattype mailinglist=140 in the database.
+        // The following statement prevents this.
+        // When DCBACKUP_VERSION is increased to more then 5, it can be removed.
+        self.execute("UPDATE chats SET type=? WHERE type=140", (Chattype::Group,))
+            .await?;
 
         // (2) updates that require high-level objects
         // the structure is complete now and all objects are usable

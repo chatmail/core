@@ -12,10 +12,8 @@ use crate::contact::{Contact, ContactId};
 use crate::context::Context;
 use crate::log::warn;
 use crate::message::{Message, MessageState, MsgId};
-use crate::param::{Param, Params};
 use crate::stock_str;
 use crate::summary::Summary;
-use crate::tools::IsNoneOrEmpty;
 
 /// Regex to find out if a query should filter by unread messages.
 pub static IS_UNREAD_FILTER: LazyLock<regex::Regex> =
@@ -215,17 +213,13 @@ ORDER BY timestamp DESC, id DESC LIMIT 1)"
                 let process_row = |row: &rusqlite::Row| {
                     let chat_id: ChatId = row.get(0)?;
                     let typ: Chattype = row.get(1)?;
-                    let param: Params = row.get::<_, String>(2)?.parse().unwrap_or_default();
-                    let msg_id: Option<MsgId> = row.get(3)?;
-                    Ok((chat_id, typ, param, msg_id))
+                    let msg_id: Option<MsgId> = row.get(2)?;
+                    Ok((chat_id, typ, msg_id))
                 };
                 let process_rows = |rows: rusqlite::AndThenRows<_>| {
-                    rows.filter_map(|row: std::result::Result<(_, _, Params, _), _>| match row {
-                        Ok((chat_id, typ, param, msg_id)) => {
-                            if typ == Chattype::InBroadcast
-                                || (typ == Chattype::Mailinglist
-                                    && param.get(Param::ListPost).is_none_or_empty())
-                            {
+                    rows.filter_map(|row: std::result::Result<(_, Chattype, _), _>| match row {
+                        Ok((chat_id, typ, msg_id)) => {
+                            if typ == Chattype::InBroadcast {
                                 None
                             } else {
                                 Some(Ok((chat_id, msg_id)))
@@ -236,7 +230,7 @@ ORDER BY timestamp DESC, id DESC LIMIT 1)"
                     .collect::<std::result::Result<Vec<_>, _>>()
                 };
                 context.sql.query_map(concat!(
-                    "SELECT c.id, c.type, c.param, m.id
+                    "SELECT c.id, c.type, m.id
                      FROM chats c
                      LEFT JOIN msgs m
                             ON c.id=m.chat_id
@@ -361,10 +355,7 @@ ORDER BY timestamp DESC, id DESC LIMIT 1)"
         let lastcontact = if let Some(lastmsg) = &lastmsg {
             if lastmsg.from_id == ContactId::SELF {
                 None
-            } else if chat.typ == Chattype::Group
-                || chat.typ == Chattype::Mailinglist
-                || chat.is_self_talk()
-            {
+            } else if chat.typ == Chattype::Group || chat.is_self_talk() {
                 let lastcontact = Contact::get_by_id(context, lastmsg.from_id)
                     .await
                     .context("loading contact failed")?;

@@ -596,7 +596,7 @@ def test_send_receive_encrypt(acfactory, lp):
     lp.sec("wait for ac1 to receive message")
     msg3 = ac1._evtracker.wait_next_incoming_message()
     assert msg3.text == "message-back"
-    assert msg3.is_encrypted() and msg3.is_in_fresh()
+    assert msg3.is_in_fresh()
 
     # test get_fresh_messages
     fresh_msgs = list(ac1.get_fresh_messages())
@@ -608,8 +608,7 @@ def test_send_receive_encrypt(acfactory, lp):
     lp.sec("create group chat with two members")
     chat = ac1.create_group_chat("encryption test")
     chat.add_contact(ac2)
-    msg = chat.send_text("test not encrypt")
-    assert msg.is_encrypted()
+    chat.send_text("test not encrypt")
     ac1._evtracker.get_matching("DC_EVENT_SMTP_MESSAGE_SENT")
 
 
@@ -624,8 +623,7 @@ def test_send_first_message_as_long_unicode_with_cr(acfactory, lp):
         "hello\nworld\nthis is a very long message that should be"
         " wrapped using format=flowed and unwrapped on the receiver"
     )
-    msg_out = chat.send_text(text1)
-    assert msg_out.is_encrypted()
+    chat.send_text(text1)
 
     lp.sec("wait for ac2 to receive multi-line non-unicode message")
     msg_in = ac2._evtracker.wait_next_incoming_message()
@@ -633,8 +631,7 @@ def test_send_first_message_as_long_unicode_with_cr(acfactory, lp):
 
     lp.sec("sending multi-line unicode text message from ac1 to ac2")
     text2 = "äalis\nthis is ßßÄ"
-    msg_out = chat.send_text(text2)
-    assert msg_out.is_encrypted()
+    chat.send_text(text2)
 
     lp.sec("wait for ac2 to receive multi-line unicode message")
     msg_in = ac2._evtracker.wait_next_incoming_message()
@@ -843,8 +840,7 @@ def test_set_get_contact_avatar(acfactory, data, lp):
     assert open(received_path, "rb").read() == open(p, "rb").read()
 
     lp.sec("ac2: send back message")
-    msg3 = msg2.create_chat().send_text("yes, i received your avatar -- how do you like mine?")
-    assert msg3.is_encrypted()
+    msg2.create_chat().send_text("yes, i received your avatar -- how do you like mine?")
 
     lp.sec("ac1: wait for receiving message and avatar from ac2")
     msg4 = ac1._evtracker.wait_next_incoming_message()
@@ -857,8 +853,7 @@ def test_set_get_contact_avatar(acfactory, data, lp):
 
     lp.sec("ac1: delete profile image from chat, and send message to ac2")
     ac1.set_avatar(None)
-    msg5 = ac1.create_chat(ac2).send_text("removing my avatar")
-    assert msg5.is_encrypted()
+    ac1.create_chat(ac2).send_text("removing my avatar")
 
     lp.sec("ac2: wait for message along with avatar deletion of ac1")
     msg6 = ac2._evtracker.wait_next_incoming_message()

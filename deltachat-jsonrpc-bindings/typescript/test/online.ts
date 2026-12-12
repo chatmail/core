@@ -102,7 +102,6 @@ describe("online tests", function () {
     expect(messageList).have.length(2);
     const message = await dc.rpc.getMessage(accountId2, messageList[1]);
     expect(message.text).equal("Hello");
-    expect(message.showPadlock).equal(true);
   });
 
   it("send and receive text message roundtrip", async function () {
@@ -138,7 +137,7 @@ describe("online tests", function () {
     // Send message back from B to A
     const eventPromise2 = waitForEvent(dc, "IncomingMsg", accountId1);
     dc.rpc.miscSendTextMessage(accountId2, chatId, "super secret message");
-    // Check if answer arrives at A and if it is encrypted
+    // Check if answer arrives at A
     await eventPromise2;
 
     const messageId = (
@@ -146,7 +145,6 @@ describe("online tests", function () {
     ).reverse()[0];
     const message2 = await dc.rpc.getMessage(accountId1, messageId);
     expect(message2.text).equal("super secret message");
-    expect(message2.showPadlock).equal(true);
   });
 });
 

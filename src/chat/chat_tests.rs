@@ -6723,3 +6723,27 @@ async fn test_long_html_message() -> Result<()> {
 
     Ok(())
 }
+
+/// By downgrading, receiving a mailinglist message, and upgrading again,
+/// a user might have a chattype mailinglist=140 in the database.
+/// Loading the chat must not fail.
+///
+/// When DCBACKUP_VERSION is increased to more then 5, it can be removed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_mailinglist_becomes_group() -> Result<()> {
+    let t = TestContext::new_alice().await;
+    let row_id = t
+        .sql
+        .insert(
+            "INSERT INTO chats (type, name, grpid) VALUES (140, 'List', 'list@example.org')",
+            (),
+        )
+        .await?;
+    let chat_id = ChatId::new(u32::try_from(row_id)?);
+    assert!(Chat::load_from_db(&t, chat_id).await.is_err());
+
+    t.sql.run_migrations(&t).await?;
+    let chat = Chat::load_from_db(&t, chat_id).await?;
+    assert_eq!(chat.get_type(), Chattype::Group);
+    Ok(())
+}

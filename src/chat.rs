@@ -80,9 +80,6 @@ pub(crate) enum CantSendReason {
     /// The chat is a contact request, it needs to be accepted before sending a message.
     ContactRequest,
 
-    /// Mailing list without known List-Post header.
-    ReadOnlyMailingList,
-
     /// Incoming broadcast channel where the user can't send messages.
     InBroadcast,
 
@@ -102,9 +99,6 @@ impl fmt::Display for CantSendReason {
                 f,
                 "contact request chat should be accepted before sending messages"
             ),
-            Self::ReadOnlyMailingList => {
-                write!(f, "mailing list does not have a know post address")
-            }
             Self::InBroadcast => {
                 write!(f, "Broadcast channel is read-only")
             }
@@ -391,7 +385,7 @@ impl ChatId {
                 info!(context, "Can't block groups yet, deleting the chat.");
                 delete = true;
             }
-            Chattype::Mailinglist | Chattype::InBroadcast => {
+            Chattype::InBroadcast => {
                 if self.set_blocked(context, Blocked::Yes).await? {
                     context.emit_event(EventType::ChatModified(self));
                 }
@@ -462,9 +456,6 @@ impl ChatId {
                         ContactId::scaleup_origin(context, &[contact_id], origin).await?;
                     }
                 }
-            }
-            Chattype::Mailinglist => {
-                // If the message is from a mailing list, the contacts are not counted as "known"
             }
         }
 
@@ -1256,8 +1247,8 @@ pub struct Chat {
     /// Whether the chat is archived or pinned.
     pub visibility: ChatVisibility,
 
-    /// Group ID. For [`Chattype::Mailinglist`] -- mailing list address. Empty for single chats and
-    /// ad-hoc groups.
+    /// Group ID. Empty for single chats and
+    /// legacy ad-hoc groups.
     pub grpid: String,
 
     /// Whether the chat is blocked, unblocked or a contact request.
@@ -1346,11 +1337,6 @@ impl Chat {
         self.param.exists(Param::Devicetalk)
     }
 
-    /// Returns true if chat is a mailing list.
-    pub fn is_mailing_list(&self) -> bool {
-        self.typ == Chattype::Mailinglist
-    }
-
     /// Returns None if user can send messages to this chat.
     ///
     /// Otherwise returns a reason useful for logging.
@@ -1380,12 +1366,6 @@ impl Chat {
         }
         if self.is_contact_request() {
             let reason = ContactRequest;
-            if !skip_fn(&reason) {
-                return Ok(Some(reason));
-            }
-        }
-        if self.is_mailing_list() && self.get_mailinglist_addr().is_none_or_empty() {
-            let reason = ReadOnlyMailingList;
             if !skip_fn(&reason) {
                 return Ok(Some(reason));
             }
@@ -1429,7 +1409,7 @@ impl Chat {
     /// The function does not check if the chat type allows editing of concrete elements.
     pub async fn is_self_in_chat(&self, context: &Context) -> Result<bool> {
         match self.typ {
-            Chattype::Single | Chattype::OutBroadcast | Chattype::Mailinglist => Ok(true),
+            Chattype::Single | Chattype::OutBroadcast => Ok(true),
             Chattype::Group | Chattype::InBroadcast => {
                 is_contact_in_chat(context, self.id, ContactId::SELF).await
             }
@@ -1460,11 +1440,6 @@ impl Chat {
     /// Returns chat name.
     pub fn get_name(&self) -> &str {
         &self.name
-    }
-
-    /// Returns mailing list address where messages are sent to.
-    pub fn get_mailinglist_addr(&self) -> Option<&str> {
-        self.param.get(Param::ListPost)
     }
 
     /// Returns profile image path for the chat.
@@ -1606,7 +1581,6 @@ impl Chat {
                     // Do not encrypt ad-hoc groups.
                     !self.grpid.is_empty()
                 }
-                Chattype::Mailinglist => false,
                 Chattype::OutBroadcast | Chattype::InBroadcast => true,
             };
         Ok(is_encrypted)
@@ -1986,10 +1960,7 @@ impl Chat {
                 }
                 Ok(r)
             }
-            Chattype::OutBroadcast
-            | Chattype::InBroadcast
-            | Chattype::Group
-            | Chattype::Mailinglist => {
+            Chattype::OutBroadcast | Chattype::InBroadcast | Chattype::Group => {
                 if !self.grpid.is_empty() {
                     return Ok(Some(SyncId::Grpid(self.grpid.clone())));
                 }
@@ -4176,10 +4147,7 @@ async fn rename_ext(
     let chat = Chat::load_from_db(context, chat_id).await?;
     let mut msg = Message::new(Viewtype::default());
 
-    if chat.typ == Chattype::Group
-        || chat.typ == Chattype::Mailinglist
-        || chat.typ == Chattype::OutBroadcast
-    {
+    if chat.typ == Chattype::Group || chat.typ == Chattype::OutBroadcast {
         if chat.name == new_name {
             success = true;
         } else if !chat.is_self_in_chat(context).await? {
@@ -4194,10 +4162,7 @@ async fn rename_ext(
                     (&new_name, normalize_text(&new_name), chat_id),
                 )
                 .await?;
-            if chat.is_promoted()
-                && !chat.is_mailing_list()
-                && sanitize_single_line(&chat.name) != new_name
-            {
+            if chat.is_promoted() && sanitize_single_line(&chat.name) != new_name {
                 msg.viewtype = Viewtype::Text;
                 msg.text = if chat.typ == Chattype::OutBroadcast {
                     stock_str::msg_broadcast_name_changed(context, &chat.name, &new_name)

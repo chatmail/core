@@ -501,16 +501,6 @@ impl MimeFactory {
             Encryption::Asymmetric {
                 encryption_pubkeys: Vec::new(),
             }
-        } else if chat.is_mailing_list() {
-            let list_post = chat
-                .param
-                .get(Param::ListPost)
-                .context("Can't write to mailinglist without ListPost param")?;
-            to.push(("".to_string(), list_post.to_string()));
-            recipients.push(list_post.to_string());
-
-            // Do not encrypt messages to mailing lists.
-            Encryption::No
         } else if let Some(fp) = must_have_only_one_recipient(&msg, &chat) {
             let fp = fp?;
             // In a broadcast channel, only send member-added/removed messages

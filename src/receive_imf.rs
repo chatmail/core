@@ -1231,8 +1231,6 @@ async fn do_chat_assignment(
                     chat_id = Some(new_chat_id);
                     chat_id_blocked = new_chat_id_blocked;
                     chat_created = new_chat_created;
-
-                    apply_mailinglist_changes(context, mime_parser, new_chat_id).await?;
                 }
             }
             ChatAssignment::SingleChat => {}
@@ -1490,7 +1488,6 @@ async fn add_parts(
     let mut group_changes = match chat.typ {
         _ if chat.id.is_special() => GroupChangesInfo::default(),
         Chattype::Single => GroupChangesInfo::default(),
-        Chattype::Mailinglist => GroupChangesInfo::default(),
         Chattype::OutBroadcast => {
             apply_out_broadcast_changes(context, mime_parser, &mut chat, from_id).await?
         }
@@ -3028,19 +3025,9 @@ async fn create_or_lookup_mailinglist_or_broadcast(
         return Ok(Some((chat_id, blocked, false)));
     }
 
-    let chattype = if mime_parser.was_encrypted() {
-        Chattype::InBroadcast
-    } else {
-        Chattype::Mailinglist
-    };
-
-    let name = if chattype == Chattype::InBroadcast {
-        mime_parser
-            .get_header(HeaderDef::ChatGroupName)
-            .unwrap_or("Broadcast Channel")
-    } else {
-        &compute_mailinglist_name(list_id_header, &listid, mime_parser)
-    };
+    let name = mime_parser
+        .get_header(HeaderDef::ChatGroupName)
+        .unwrap_or("Broadcast Channel");
 
     if allow_creation {
         // Broadcast channel / mailinglist does not exist but should be created
@@ -3052,32 +3039,21 @@ async fn create_or_lookup_mailinglist_or_broadcast(
 
         let chat_id = ChatId::create_multiuser_record(
             context,
-            chattype,
+            Chattype::InBroadcast,
             &listid,
             name,
-            if chattype == Chattype::InBroadcast {
-                // If we joined the broadcast, we have scanned a QR code.
-                // Even if a single chat does not exist or is in a contact request,
-                // create the channel as unblocked.
-                Blocked::Not
-            } else {
-                create_blocked
-            },
+            // If we joined the broadcast, we have scanned a QR code.
+            // Even if a single chat does not exist or is in a contact request,
+            // create the channel as unblocked.
+            Blocked::Not,
             param,
             mime_parser.timestamp_sent,
         )
         .await
         .with_context(|| format!("failed to create mailinglist '{name}' for grpid={listid}",))?;
 
-        if chattype == Chattype::InBroadcast {
-            chat::add_to_chat_contacts_table(
-                context,
-                mime_parser.timestamp_sent,
-                chat_id,
-                &[from_id],
-            )
+        chat::add_to_chat_contacts_table(context, mime_parser.timestamp_sent, chat_id, &[from_id])
             .await?;
-        }
 
         context.emit_event(EventType::ChatModified(chat_id));
         chatlist_events::emit_chatlist_changed(context);
@@ -3154,78 +3130,6 @@ fn compute_mailinglist_name(
     }
 
     sanitize_single_line(&name)
-}
-
-/// Set ListId param on the contact and ListPost param the chat.
-/// Only called for incoming messages since outgoing messages never have a
-/// List-Post header, anyway.
-async fn apply_mailinglist_changes(
-    context: &Context,
-    mime_parser: &MimeMessage,
-    chat_id: ChatId,
-) -> Result<()> {
-    let Some(mailinglist_header) = mime_parser.get_mailinglist_header() else {
-        return Ok(());
-    };
-
-    let mut chat = Chat::load_from_db(context, chat_id).await?;
-    if chat.typ != Chattype::Mailinglist {
-        return Ok(());
-    }
-    let listid = &chat.grpid;
-
-    let new_name = compute_mailinglist_name(mailinglist_header, listid, mime_parser);
-    if chat.name != new_name
-        && chat_id
-            .update_timestamp(
-                context,
-                Param::GroupNameTimestamp,
-                mime_parser.timestamp_sent,
-            )
-            .await?
-    {
-        info!(context, "Updating listname for chat {chat_id}.");
-        context
-            .sql
-            .execute(
-                "UPDATE chats SET name=?, name_normalized=? WHERE id=?",
-                (&new_name, normalize_text(&new_name), chat_id),
-            )
-            .await?;
-        context.emit_event(EventType::ChatModified(chat_id));
-    }
-
-    let Some(list_post) = &mime_parser.list_post else {
-        return Ok(());
-    };
-
-    let list_post = match ContactAddress::new(list_post) {
-        Ok(list_post) => list_post,
-        Err(err) => {
-            warn!(context, "Invalid List-Post: {:#}.", err);
-            return Ok(());
-        }
-    };
-    let (contact_id, _) = Contact::add_or_lookup(context, "", &list_post, Origin::Hidden).await?;
-    let mut contact = Contact::get_by_id(context, contact_id).await?;
-    if contact.param.get(Param::ListId) != Some(listid) {
-        contact.param.set(Param::ListId, listid);
-        contact.update_param(context).await?;
-    }
-
-    if let Some(old_list_post) = chat.param.get(Param::ListPost) {
-        if list_post.as_ref() != old_list_post {
-            // Apparently the mailing list is using a different List-Post header in each message.
-            // Make the mailing list read-only because we wouldn't know which message the user wants to reply to.
-            chat.param.remove(Param::ListPost);
-            chat.update_param(context).await?;
-        }
-    } else {
-        chat.param.set(Param::ListPost, list_post);
-        chat.update_param(context).await?;
-    }
-
-    Ok(())
 }
 
 async fn apply_out_broadcast_changes(

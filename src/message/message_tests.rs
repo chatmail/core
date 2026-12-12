@@ -161,7 +161,7 @@ async fn test_set_override_sender_name() {
     // explicitly check that the message does not create a mailing list
     // (mailing lists may also use `Sender:`-header)
     let chat = Chat::load_from_db(&bob, msg.chat_id).await.unwrap();
-    assert_ne!(chat.typ, Chattype::Mailinglist);
+    assert_eq!(chat.typ, Chattype::Single);
 
     // Alice receives message on another device.
     let msg = alice2.recv_msg(&sent_msg).await;

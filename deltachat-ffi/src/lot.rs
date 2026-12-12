@@ -46,12 +46,10 @@ impl Lot {
                 Qr::AskVerifyContact { .. } => None,
                 Qr::AskVerifyGroup { grpname, .. } => Some(Cow::Borrowed(grpname)),
                 Qr::AskJoinBroadcast { name, .. } => Some(Cow::Borrowed(name)),
-                Qr::FprOk { .. } => None,
                 Qr::Account { domain } => Some(Cow::Borrowed(domain)),
                 Qr::Backup2 { .. } => None,
                 Qr::BackupTooNew { .. } => None,
                 Qr::Proxy { host, port, .. } => Some(Cow::Owned(format!("{host}:{port}"))),
-                Qr::Addr { draft, .. } => draft.as_deref().map(Cow::Borrowed),
                 Qr::Url { url } => Some(Cow::Borrowed(url)),
                 Qr::Text { text } => Some(Cow::Borrowed(text)),
                 Qr::WithdrawVerifyContact { .. } => None,
@@ -82,13 +80,7 @@ impl Lot {
                 Some(SummaryPrefix::Username(_username)) => Meaning::Text1Username,
                 Some(SummaryPrefix::Me(_text)) => Meaning::Text1Self,
             },
-            Self::Qr(qr) => match qr {
-                Qr::Addr {
-                    draft: Some(_draft),
-                    ..
-                } => Meaning::Text1Draft,
-                _ => Meaning::None,
-            },
+            Self::Qr(_) => Meaning::None,
             Self::Error(_err) => Meaning::None,
         }
     }
@@ -100,12 +92,10 @@ impl Lot {
                 Qr::AskVerifyContact { .. } => LotState::QrAskVerifyContact,
                 Qr::AskVerifyGroup { .. } => LotState::QrAskVerifyGroup,
                 Qr::AskJoinBroadcast { .. } => LotState::QrAskJoinBroadcast,
-                Qr::FprOk { .. } => LotState::QrFprOk,
                 Qr::Account { .. } => LotState::QrAccount,
                 Qr::Backup2 { .. } => LotState::QrBackup2,
                 Qr::BackupTooNew { .. } => LotState::QrBackupTooNew,
                 Qr::Proxy { .. } => LotState::QrProxy,
-                Qr::Addr { .. } => LotState::QrAddr,
                 Qr::Url { .. } => LotState::QrUrl,
                 Qr::Text { .. } => LotState::QrText,
                 Qr::WithdrawVerifyContact { .. } => LotState::QrWithdrawVerifyContact,
@@ -127,12 +117,10 @@ impl Lot {
                 Qr::AskVerifyContact { contact_id, .. } => contact_id.to_u32(),
                 Qr::AskVerifyGroup { .. } => Default::default(),
                 Qr::AskJoinBroadcast { .. } => Default::default(),
-                Qr::FprOk { contact_id } => contact_id.to_u32(),
                 Qr::Account { .. } => Default::default(),
                 Qr::Backup2 { .. } => Default::default(),
                 Qr::BackupTooNew { .. } => Default::default(),
                 Qr::Proxy { .. } => Default::default(),
-                Qr::Addr { contact_id, .. } => contact_id.to_u32(),
                 Qr::Url { .. } => Default::default(),
                 Qr::Text { .. } => Default::default(),
                 Qr::WithdrawVerifyContact { contact_id, .. } => contact_id.to_u32(),
@@ -172,9 +160,6 @@ pub enum LotState {
     /// text1=broadcast_name
     QrAskJoinBroadcast = 204,
 
-    /// id=contact
-    QrFprOk = 210,
-
     /// text1=domain
     QrAccount = 250,
 
@@ -184,9 +169,6 @@ pub enum LotState {
 
     /// text1=address, text2=protocol
     QrProxy = 271,
-
-    /// id=contact
-    QrAddr = 320,
 
     /// text1=text
     QrText = 330,
