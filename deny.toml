@@ -1,3 +1,8 @@
+[graph]
+# Production builds do not include dev-dependencies
+# so automated default cargo-deny checking doesn't need to consider them.
+exclude-dev = true
+
 [advisories]
 ignore = [
     # Timing attack on RSA.

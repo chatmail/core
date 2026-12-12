@@ -17,6 +17,14 @@ updates:
       # It was pinned in commit 6b31f9cb231b99bbeff16e44b6ff57373c046f9a to avoid breaking iOS build.
       # This can be removed once libc is updated to version >=0.2.190
       - dependency-name: "libc"
+      # Do not update `mail-builder` crate.
+      # 2.0.1 requires test changes that conflict with the pending removal of unencrypted messaging.
+      # This can be removed once <https://github.com/chatmail/core/pull/8808> is merged.
+      - dependency-name: "mail-builder"
+      # Do not propose `sha2` 0.11 and later on its own.
+      # It should be upgraded when rPGP depends on it.
+      - dependency-name: "sha2"
+        update-types: ["version-update:semver-major"]
     cooldown:
       default-days: 7
 
