@@ -10,6 +10,7 @@
 use anyhow::Result;
 
 use crate::chat::{self, Chat, ChatId};
+use crate::config::Config;
 use crate::contact::{Contact, ContactId};
 use crate::message::Message;
 use crate::receive_imf::receive_imf;
@@ -168,6 +169,8 @@ async fn test_aeap_replay_attack() -> Result<()> {
     // A real attack would rather reuse a message that was sent to a group
     // and replace the Message-Id or so.
     let chat = alice.create_chat(&bob).await;
+    // Force Alice to attach her key
+    alice.set_config(Config::GossipPeriod, Some("0")).await?;
     let sent = alice.send_text(chat.id, "whoop whoop").await;
 
     // Fiona gets the message, replaces the From addr...

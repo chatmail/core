@@ -723,6 +723,9 @@ def test_import_export_keys(acf, tmp_path) -> None:
     alice = acf.resetup_account(alice)
     alice.import_self_keys(alice_keys_path)
 
+    # Force Bob to attach his key
+    bob.set_config("gossip_period", "0")
+
     snapshot.chat.accept()
     snapshot.chat.send_text("Hello Alice!")
     snapshot = alice.wait_for_incoming_msg().get_snapshot()

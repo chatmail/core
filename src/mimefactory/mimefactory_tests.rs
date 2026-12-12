@@ -388,6 +388,42 @@ async fn test_mdn_autocrypt_throttle() -> Result<()> {
     Ok(())
 }
 
+/// Tests that 1:1 chat messages carry our own key
+/// only if the contact wasn't seen within the gossip period.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_autocrypt_header_in_single_chats() -> Result<()> {
+    let mut tcm = TestContextManager::new();
+    let alice = &tcm.alice().await;
+    let bob = &tcm.bob().await;
+
+    let alice_chat_id = alice.create_chat_id(bob).await;
+    alice.send_text(alice_chat_id, "first message").await;
+    // Bob doesn't receive the first message for whatever reason
+
+    let sent = alice.send_text(alice_chat_id, "second message").await;
+    assert!(bob.parse_msg(&sent).await.autocrypt_fingerprint.is_some());
+    let msg = bob.recv_msg(&sent).await;
+    msg.chat_id.accept(bob).await?;
+
+    let receipt = mdn(bob, msg.from_id, &msg.rfc724_mid, vec![]).await?;
+    let receipt = render_queued_mail_with_context(receipt, bob).await?;
+    receive_imf(alice, receipt.message.as_bytes(), false).await?;
+    let sent = alice.send_text(alice_chat_id, "third message").await;
+    assert!(bob.parse_msg(&sent).await.autocrypt_fingerprint.is_none());
+    bob.recv_msg(&sent).await;
+
+    let sent = bob.send_text(msg.chat_id, "Hello").await;
+    assert!(alice.parse_msg(&sent).await.autocrypt_fingerprint.is_none());
+    assert!(alice.recv_msg(&sent).await.get_showpadlock());
+
+    let gossip_period = alice.get_config_i64(Config::GossipPeriod).await?;
+    SystemTime::shift(Duration::from_secs(u64::try_from(gossip_period)? + 3600));
+    let sent = alice.send_text(alice_chat_id, "fourth message").await;
+    assert!(bob.parse_msg(&sent).await.autocrypt_fingerprint.is_some());
+
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_subject_in_group() -> Result<()> {
     async fn send_msg_get_subject(

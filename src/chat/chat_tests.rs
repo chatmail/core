@@ -6250,6 +6250,7 @@ async fn test_send_delete_request() -> Result<()> {
 
     // ... even if he receives messages in reverse order.
     let bob2 = &tcm.bob().await;
+    bob2.recv_msg(&sent0).await;
     bob2.recv_msg_opt(&sent2).await;
     assert!(bob2.recv_msg_opt(&sent1).await.is_none());
     bob2.assert_warn("not found").await;

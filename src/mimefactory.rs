@@ -1326,7 +1326,7 @@ impl MimeFactory {
             }
         };
 
-        let should_attach_pubkey = true;
+        let mut should_attach_pubkey = true;
         let is_post_message = self.pre_message_mode == PreMessageMode::Post;
 
         let is_securejoin_message = self.msg.param.get_cmd() == SystemMessage::SecurejoinMessage;
@@ -1346,6 +1346,15 @@ impl MimeFactory {
 
             let gossip_period = context.get_config_i64(Config::GossipPeriod).await?;
             let now = time();
+
+            if self.chat.typ == Chattype::Single
+                && !is_securejoin_message
+                && !is_post_message
+                && let [contact_id] = chat::get_chat_contacts(context, self.chat.id).await?[..]
+            {
+                let last_seen = Contact::get_by_id(context, contact_id).await?.last_seen();
+                should_attach_pubkey = now >= last_seen + gossip_period || now < last_seen;
+            }
 
             if !should_hide_recipients(&self.msg, &self.chat) {
                 for (addr, key) in encryption_pubkeys {
