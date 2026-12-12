@@ -38,7 +38,7 @@ use crate::key::{self, DcKey, self_fingerprint};
 use crate::message::{Message, MessageState, MsgId, Viewtype};
 use crate::mimefactory;
 use crate::mimeparser::{MimeMessage, SystemMessage};
-use crate::pgp::SeipdVersion;
+use crate::pgp::{SeipdVersion, pgp_time};
 use crate::receive_imf::{ReceivedMsg, receive_imf};
 use crate::securejoin::{get_securejoin_qr, join_securejoin};
 use crate::smtp;
@@ -1289,6 +1289,7 @@ pub async fn encrypt_raw_message(
     cleartext.extend_from_slice(payload);
     let sign_key = Some(key::load_self_secret_key(context).await?);
     let encrypted_payload = crate::pgp::pk_encrypt(
+        pgp_time(),
         cleartext,
         encryption_keyring,
         sign_key.as_ref(),

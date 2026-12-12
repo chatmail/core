@@ -1,3 +1,4 @@
+use pretty_assertions::assert_eq;
 use std::sync::LazyLock;
 use tokio::sync::OnceCell;
 
@@ -101,6 +102,7 @@ async fn ctext_signed() -> &'static String {
             let compress = true;
 
             pk_encrypt(
+                pgp_time(),
                 CLEARTEXT.to_vec(),
                 keyring,
                 Some(&KEYS.alice_secret),
@@ -129,6 +131,7 @@ async fn test_encrypt_unsigned() {
     let keyring = vec![KEYS.alice_public.clone(), KEYS.bob_public.clone()];
     let compress = true;
     let ctext = pk_encrypt(
+        pgp_time(),
         CLEARTEXT.to_vec(),
         keyring,
         None,
@@ -317,6 +320,7 @@ async fn test_decryption_error_msg() -> Result<()> {
     // Encrypt a message, but only to self, not to Bob:
     let compress = true;
     let ctext = pk_encrypt(
+        pgp_time(),
         plain,
         vec![pk_for_encryption],
         Some(&KEYS.alice_secret),
@@ -390,7 +394,7 @@ fn test_merge_openpgp_certificates() {
 #[test]
 fn test_merge_openpgp_certificates_tiebreak() -> Result<()> {
     let secret_key = alice_keypair();
-    let timestamp = pgp::types::Timestamp::now();
+    let timestamp = pgp_time();
 
     let addr = "alice@example.net";
     let relays1 = "alice@example.net,alice@example.org";
@@ -513,8 +517,8 @@ FFoiBQJG99w8AhsMAAoJECcqAms0FFoirSMA/0gVP98sPFga+UhQ3uJxJw5bO2Rs
     ";
 
     let alice_tpk = SignedPublicKey::from_asc(alice_tpk_asc).unwrap();
-    let now = pgp::types::Timestamp::now();
-    let encryption_subkey = select_pk_for_encryption(now.as_secs(), &alice_tpk).unwrap();
+    let now = pgp_time();
+    let encryption_subkey = select_pk_for_encryption(now, &alice_tpk).unwrap();
     assert_eq!(
         encryption_subkey.fingerprint().to_string().as_str(),
         expected_fallback_fingerprint
@@ -522,7 +526,8 @@ FFoiBQJG99w8AhsMAAoJECcqAms0FFoirSMA/0gVP98sPFga+UhQ3uJxJw5bO2Rs
 
     // If we pass 1199149200 as the `now` argument, which was in the beginning of 2008,
     // then the expiring subkey is not yet expired and should be used.
-    let encryption_subkey = select_pk_for_encryption(1199149200, &alice_tpk).unwrap();
+    let encryption_subkey =
+        select_pk_for_encryption(PgpTimestamp::from_secs(1199149200), &alice_tpk).unwrap();
     assert_eq!(
         encryption_subkey.fingerprint().to_string().as_str(),
         expected_expiring_fingerprint
@@ -549,9 +554,9 @@ SOtE3ODLZN9tC3F7k1N9clme1cHXyUiH3EliBQ==
 ";
 
     let alice_tpk = SignedPublicKey::from_asc(alice_tpk_asc).unwrap();
-    let now = pgp::types::Timestamp::now();
+    let now = pgp_time();
 
-    assert_eq!(select_pk_for_encryption(now.as_secs(), &alice_tpk), None);
+    assert_eq!(select_pk_for_encryption(now, &alice_tpk), None);
 }
 
 /// Tests that the key with the closest expiration date is selected.
@@ -602,7 +607,7 @@ JGp8Ag==
                 .timestamp(),
         )
         .unwrap();
-        let subkey = select_pk_for_encryption(ts, &alice_tpk).unwrap();
+        let subkey = select_pk_for_encryption(PgpTimestamp::from_secs(ts), &alice_tpk).unwrap();
         assert_eq!(
             subkey.fingerprint().to_string().as_str(),
             "477650c13fa4842baf2831bc41c2d560be27b38d",
@@ -618,7 +623,7 @@ JGp8Ag==
                 .timestamp(),
         )
         .unwrap();
-        let subkey = select_pk_for_encryption(ts, &alice_tpk).unwrap();
+        let subkey = select_pk_for_encryption(PgpTimestamp::from_secs(ts), &alice_tpk).unwrap();
         assert_eq!(
             subkey.fingerprint().to_string().as_str(),
             "ab92f4afd46ddd7d31fb05151be08a8089f67ca2",
@@ -633,7 +638,7 @@ JGp8Ag==
                 .timestamp(),
         )
         .unwrap();
-        let subkey = select_pk_for_encryption(ts, &alice_tpk).unwrap();
+        let subkey = select_pk_for_encryption(PgpTimestamp::from_secs(ts), &alice_tpk).unwrap();
         assert_eq!(
             subkey.fingerprint().to_string().as_str(),
             "10493ef4dba7ee4d55c826a7634684d9bfeeb890",
@@ -648,10 +653,51 @@ JGp8Ag==
                 .timestamp(),
         )
         .unwrap();
-        let subkey = select_pk_for_encryption(ts, &alice_tpk).unwrap();
+        let subkey = select_pk_for_encryption(PgpTimestamp::from_secs(ts), &alice_tpk).unwrap();
         assert_eq!(
             subkey.fingerprint().to_string().as_str(),
             "ce5fc3fd479e41f08069dce6f6cad4adb9af47f1",
         );
     }
+}
+
+/// Tests that subkey created in the future may be used if it does not expire.
+///
+/// We don't want to fail sending encrypted message if the clock of the contact is in the future.
+/// For example, if two users have just set up the app and created new keys,
+/// we don't want them to fail to exchange messages even if their clocks are out of sync by one hour.
+#[test]
+fn test_nonexpiring_subkey_from_the_future() {
+    // ed25519 + cv25519 key generated with GnuPG 2.4.9 and `--faked-system-time 20270101T120000`
+    let alice_tpk_asc = "
+-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEazeVQBYJKwYBBAHaRw8BAQdAFgshTl9dUZx3AKSNDMFDtE+EArdk/Rhr0l8k
+Hcibgvm0GUFsaWNlIDxhbGljZUBleGFtcGxlLm9yZz6IkAQTFgoAOBYhBA4miAF9
+5pv0aQW3dfA1wIgbXYsnBQJrN5VAAhsDBQsJCAcCBhUKCQgLAgQWAgMBAh4BAheA
+AAoJEPA1wIgbXYsnwhwA/i8ofXw7hEiOL8q0/GyiR9mMKJJE5E5EPTIZ9XJpLiyS
+AQC5ug4Gz1tKMV3ixOifpT+4K9DU5v1iy3SH3PfuoZOvALg4BGs3lUASCisGAQQB
+l1UBBQEBB0CS2y1lG4QuAEiMncGCHq6WaFHzpsrXkYH9IQr+gZ9QLQMBCAeIeAQY
+FgoAIBYhBA4miAF95pv0aQW3dfA1wIgbXYsnBQJrN5VAAhsMAAoJEPA1wIgbXYsn
+EvsBAOP817NDs+lN2yF23rVr1EjqzJDThNUB8naohyBddDgAAP90nPBsnQLvNTJd
+nnJ3cN+K9+76FlmkihJWBxiWJpsGAQ==
+=d1Jy
+-----END PGP PUBLIC KEY BLOCK-----
+";
+    let alice_tpk = SignedPublicKey::from_asc(alice_tpk_asc).unwrap();
+
+    // When selecting the key in 2026, we still want to use non-expiring subkey
+    // even though its creation date is in the future.
+    let ts = u32::try_from(
+        Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
+            .unwrap()
+            .timestamp(),
+    )
+    .unwrap();
+
+    let subkey = select_pk_for_encryption(PgpTimestamp::from_secs(ts), &alice_tpk).unwrap();
+    assert_eq!(
+        subkey.fingerprint().to_string().as_str(),
+        "678d9745da83472300e46908097f0518e3ff10fe",
+    );
 }
