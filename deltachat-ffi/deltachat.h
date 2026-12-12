@@ -100,8 +100,8 @@ typedef struct _dc_event_emitter dc_accounts_event_emitter_t;
  * Now you can **send the first message.**
  * First, you need to get into contact via an invite link
  * (which can be in the form of a QR code or a link):
- * Get the invite link another Delta Chat app
- * (e.g. "QR Invite Code" -> share/copy link),
+ * Get the invite link from another Delta Chat app
+ * (e.g. by tapping on the QR code icon -> share/copy link),
  * or from a second context using dc_get_securejoin_qr():
  *
  * ~~~
