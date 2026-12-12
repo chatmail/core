@@ -284,7 +284,11 @@ pub(super) async fn handle_auth_required_or_pubkey(
             .await?;
 
         match invite {
-            QrInvite::Contact { .. } | QrInvite::Broadcast { .. } => {}
+            QrInvite::Broadcast { .. } => {}
+            QrInvite::Contact { .. } => {
+                // This is to tell UI that Chat.can_send has changed
+                context.emit_event(EventType::ChatModified(chat_id));
+            }
             QrInvite::Group { .. } => {
                 // The message reads "Alice replied, waiting to be added to the group…",
                 // so only show it when joining a group and not for a single chat or broadcast channel.
