@@ -1275,7 +1275,7 @@ ORDER BY c.origin>=? DESC, c.last_seen DESC, c.id DESC
         Ok(ret)
     }
 
-    /// Adds blocked mailinglists and broadcast channels as pseudo-contacts
+    /// Adds blocked broadcast channels as pseudo-contacts
     /// to allow unblocking them as if they are contacts
     /// (this way, only one unblock-ffi is needed and only one set of ui-functions,
     /// from the users perspective,
@@ -1291,8 +1291,8 @@ ORDER BY c.origin>=? DESC, c.last_seen DESC, c.id DESC
                     let grpid: String = row.get(1)?;
                     Ok((name, grpid))
                 })?;
-                let blocked_mailinglists = rows.collect::<std::result::Result<Vec<_>, _>>()?;
-                for (name, grpid) in blocked_mailinglists {
+                let blocked_broadcasts = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+                for (name, grpid) in blocked_broadcasts {
                     let count = transaction.query_row(
                         "SELECT COUNT(id) FROM contacts WHERE addr=?",
                         [&grpid],
@@ -1305,8 +1305,7 @@ ORDER BY c.origin>=? DESC, c.last_seen DESC, c.id DESC
                         transaction.execute("INSERT INTO contacts (addr) VALUES (?)", [&grpid])?;
                     }
 
-                    // Set some fingerprint so that is_pgp_contact() returns true,
-                    // and the contact isn't marked with a letter icon.
+                    // Set some fingerprint so that no other code trips over it
                     let fingerprint = "Blocked_broadcast";
                     // Always do an update in case the blocking is reset or name is changed.
                     transaction.execute(
