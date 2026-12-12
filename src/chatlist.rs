@@ -76,7 +76,8 @@ impl Chatlist {
     ///   the pseudo-chat ChatId::ARCHIVED_LINK is added if there are *any* archived
     ///   chats
     /// - the flag DC_GCL_FOR_FORWARDING sorts "Saved messages" to the top of the chatlist
-    ///   and hides the device-chat, contact requests and incoming broadcasts.
+    ///   and hides the device-chat, contact requests, incoming broadcasts
+    ///   and 1:1 chats with contacts whose key is missing.
     ///   typically used on forwarding, may be combined with DC_GCL_NO_SPECIALS
     /// - if the flag DC_GCL_NO_SPECIALS is set, archive link is not added
     ///   to the list (may be used eg. for selecting chats on forwarding, the flag is
@@ -245,10 +246,16 @@ ORDER BY timestamp DESC, id DESC LIMIT 1)"
                        AND c.blocked=0
                        AND NOT c.archived=?
                        AND (c.type!=? OR c.id IN(SELECT chat_id FROM chats_contacts WHERE contact_id=? AND add_timestamp >= remove_timestamp))
+                       AND (c.type!=? OR c.id=? OR EXISTS(
+                         SELECT 1 FROM chats_contacts cc
+                         JOIN contacts ct ON ct.id=cc.contact_id
+                         JOIN public_keys pk ON pk.fingerprint=ct.fingerprint
+                         WHERE cc.chat_id=c.id))
                      ORDER BY c.id=? DESC, c.archived=? DESC, IFNULL(NULLIF(m.timestamp,0),c.created_timestamp) DESC, m.id DESC"),
                     (
                         skip_id, ChatVisibility::Archived,
                         Chattype::Group, ContactId::SELF,
+                        Chattype::Single, sort_id_up,
                         sort_id_up, ChatVisibility::Pinned,
                     ),
                     process_row,
@@ -562,6 +569,54 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(chats.len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_hide_chats_without_key_on_forward() -> Result<()> {
+        let mut tcm = TestContextManager::new();
+        let alice = &tcm.alice().await;
+        let bob = &tcm.bob().await;
+        let fiona = &tcm.fiona().await;
+
+        let self_chat_id = alice.get_self_chat().await.id;
+        let bob_chat_id = alice.create_chat(bob).await.id;
+        let fiona_chat_id = alice.create_chat(fiona).await.id;
+        let email_chat_id = alice.create_email_chat(bob).await.id;
+
+        let forwarding_chats = async || -> Result<Vec<ChatId>> {
+            let chats = Chatlist::try_load(alice, DC_GCL_FOR_FORWARDING, None, None).await?;
+            let mut ids: Vec<ChatId> = chats.iter().map(|(chat_id, _)| *chat_id).collect();
+            ids.sort();
+            for chat_id in &ids {
+                let chat = Chat::load_from_db(alice, *chat_id).await?;
+                assert_eq!(chat.can_send(alice).await?, true);
+            }
+            Ok(ids)
+        };
+
+        let mut expected = vec![self_chat_id, bob_chat_id, fiona_chat_id];
+        expected.sort();
+        assert_eq!(forwarding_chats().await?, expected);
+        let chat = Chat::load_from_db(alice, email_chat_id).await?;
+        assert_eq!(chat.can_send(alice).await?, false);
+
+        let fiona_fingerprint =
+            Contact::get_by_id(alice, alice.add_or_lookup_contact_id(fiona).await)
+                .await?
+                .fingerprint()
+                .unwrap();
+        alice
+            .sql
+            .execute(
+                "DELETE FROM public_keys WHERE fingerprint=?",
+                (fiona_fingerprint.hex(),),
+            )
+            .await?;
+        let mut expected = vec![self_chat_id, bob_chat_id];
+        expected.sort();
+        assert_eq!(forwarding_chats().await?, expected);
+
+        Ok(())
     }
 
     /// Test that DC_CHAT_TYPE_IN_BROADCAST are hidden
