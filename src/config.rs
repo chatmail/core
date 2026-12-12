@@ -464,6 +464,17 @@ pub enum Config {
     /// Experimental option denoting that the current profile is shared between multiple team members.
     /// For now, the only effect of this option is that seen flags are not synchronized.
     TeamProfile,
+
+    /// Generate Autocrypt 2 instead of Autocrypt 1 key.
+    #[strum(props(default = "1"))]
+    Autocrypt2,
+
+    /// Timestamp of the last Autocrypt2 key housekeeping.
+    ///
+    /// We limit the frequency of running housekeeping
+    /// to avoid deleting too many old subkeys at once
+    /// if the user temporarily sets the time in the future.
+    LastAutocrypt2Housekeeping,
 }
 
 impl Config {
