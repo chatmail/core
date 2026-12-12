@@ -578,7 +578,7 @@ pub enum Origin {
     #[default]
     Unknown = 0,
 
-    /// The contact is a mailing list address, needed to unblock mailing lists
+    /// The contact is a mailing list address, needed to unblock broadcast channels
     MailinglistAddress = 0x2,
 
     /// Hidden on purpose, e.g. addresses with the word "noreply" in it

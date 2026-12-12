@@ -97,21 +97,35 @@ typedef struct _dc_event_emitter dc_accounts_event_emitter_t;
  * dc_start_io(context);
  * ~~~
  *
- * Now you can **send the first message:**
+ * Now you can **send the first message.**
+ * First, you need to get into contact via an invite link
+ * (which can be in the form of a QR code or a link):
+ * Get the invite link another Delta Chat app
+ * (e.g. "QR Invite Code" -> share/copy link),
+ * or from a second context using dc_get_securejoin_qr():
  *
  * ~~~
- * // use a real testing address here
- * uint32_t contact_id = dc_create_contact(context, NULL, "bob@example.org");
- * uint32_t chat_id    = dc_create_chat_by_contact_id(context, contact_id);
+ * char* qr = dc_get_securejoin_qr(other_context, 0); // 0 = invite to a 1:1 chat
+ * ~~~
  *
+ * Then, on your context, start the handshake:
+ *
+ * ~~~
+ * uint32_t chat_id = dc_join_securejoin(context, qr);
+ * ~~~
+ *
+ * dc_join_securejoin() returns immediately;
+ * the handshake runs in the background.
+ * Once your event handler receives DC_EVENT_SECUREJOIN_JOINER_PROGRESS
+ * with `data2` set to 1000, you can send messages to the chat:
+ *
+ * ~~~
  * dc_send_text_msg(context, chat_id, "Hi, here is my first message!");
  * ~~~
  *
  * dc_send_text_msg() returns immediately;
  * the sending itself is done in the background.
- * If you check the testing address (bob),
- * you should receive a normal e-mail.
- * Answer this e-mail in any e-mail program with "Got it!",
+ * Answer the message in the other Delta Chat app with "Got it!",
  * and the IO you started above will **receive the message**.
  *
  * You can then **list all messages** of a chat as follows:
@@ -4218,17 +4232,8 @@ char*           dc_msg_get_summary_text       (const dc_msg_t* msg, int add_forw
  * If this returns non-NULL, put a `~` before the override-sender-name and show the
  * override-sender-name and the sender's avatar even in single chats.
  *
- * In mailing lists, sender display name and sender address do not always belong together.
- * In this case, this function gives you the name that should actually be shown over the message.
- *
- * Also, sometimes, we need to indicate a different sender in single chats:
- * Suppose that our user writes an e-mail to support@delta.chat, which forwards to 
- * Bob <bob@delta.chat>, and Bob replies.
- * 
- * Then, Bob's reply is shown in our single chat with support@delta.chat and the override-sender-name is
- * set to `Bob`. The UI should show the sender name as `~Bob` and show the avatar, just
- * as in group messages. If the user then taps on the avatar, they can see that this message
- * comes from bob@delta.chat.
+ * This gives bots the opportunity to set a different displayname per-message,
+ * e.g. for bridges.
  * 
  * You should show a `~` before the override-sender-name in chats, so that the user can
  * see that this isn't the sender's actual name.

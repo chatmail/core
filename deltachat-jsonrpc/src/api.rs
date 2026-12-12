@@ -998,11 +998,6 @@ impl CommandApi {
     ///   group
     ///
     /// - for broadcast channels, all recipients are returned, DC_CONTACT_ID_SELF is not included
-    ///
-    /// - for mailing lists, the behavior is not documented currently, we will decide on that later.
-    ///   for now, the UI should not show the list for mailing lists.
-    ///   (we do not know all members and there is not always a global mailing list address,
-    ///   so we could return only SELF or the known members; this is not decided yet)
     async fn get_chat_contacts(&self, account_id: u32, chat_id: u32) -> Result<Vec<u32>> {
         let ctx = self.get_context(account_id).await?;
         let contacts = chat::get_chat_contacts(&ctx, ChatId::new(chat_id)).await?;
