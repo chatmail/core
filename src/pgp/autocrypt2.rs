@@ -57,7 +57,6 @@ use pgp::types::PlainSecretParams;
 use pgp::types::PublicParams;
 use pgp::types::SecretParams;
 use pgp::types::Timestamp as PgpTimestamp;
-use rand_old::thread_rng;
 use sha2::{Digest as _, Sha512};
 use std::num::NonZero;
 use std::ops::Deref;
@@ -111,7 +110,7 @@ impl Autocrypt2Tsk {
     ///
     /// <https://datatracker.ietf.org/doc/draft-autocrypt-openpgp-v2-cert/>
     pub fn new(now: PgpTimestamp) -> Result<Self> {
-        let mut rng = thread_rng();
+        let mut rng = rand::rng();
 
         ensure!(now > WELL_KNOWN_TIMESTAMP, "Clock is in the past");
 
