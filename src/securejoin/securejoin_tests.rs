@@ -1468,7 +1468,7 @@ async fn test_secure_join_group_can_send_and_event() -> Result<()> {
 
     let alice_chatid = chat::create_group(&alice, "the chat").await?;
 
-    tcm.section("Step 1: Generate QR-code, secure-join implied by chatid");
+    tcm.section("Step 1: Generate QR-code");
     let qr = get_securejoin_qr(&alice, Some(alice_chatid)).await.unwrap();
 
     tcm.section("Step 2: Bob scans QR-code, sends vg-request");
@@ -1530,7 +1530,7 @@ async fn test_secure_join_contact_can_send_and_event() -> Result<()> {
     let alice = tcm.alice().await;
     let bob = tcm.bob().await;
 
-    tcm.section("Step 1: Generate QR-code, ChatId(0) indicates setup-contact");
+    tcm.section("Step 1: Generate QR-code");
     let qr = get_securejoin_qr(&alice, None).await?;
 
     tcm.section("Step 2: Bob scans QR-code, sends vc-request");
