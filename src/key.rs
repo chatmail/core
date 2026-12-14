@@ -18,7 +18,6 @@ use pgp::packet::{
 use pgp::ser::Serialize;
 use pgp::types::Timestamp as PgpTimestamp;
 use pgp::types::{CompressionAlgorithm, KeyDetails, KeyVersion};
-use rand_old::thread_rng;
 use rusqlite::OptionalExtension as _;
 use tokio::runtime::Handle;
 
@@ -197,7 +196,7 @@ pub(crate) fn secret_key_to_public_key(
     let users = if signed_secret_key.version() == KeyVersion::V4 {
         let user_id = format!("<{addr}>");
 
-        let mut rng = thread_rng();
+        let mut rng = rand::rng();
         // Self-signature is a "positive certification",
         // see <https://www.ietf.org/archive/id/draft-gallagher-openpgp-signatures-02.html#name-certification-signature-typ>.
         let mut user_id_signature_config = SignatureConfig::from_key(
@@ -224,7 +223,7 @@ pub(crate) fn secret_key_to_public_key(
     };
 
     let direct_signatures = {
-        let mut rng = thread_rng();
+        let mut rng = rand::rng();
         let mut direct_key_signature_config = SignatureConfig::from_key(
             &mut rng,
             &signed_secret_key.primary_key,

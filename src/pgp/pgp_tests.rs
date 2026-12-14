@@ -229,7 +229,7 @@ async fn test_dont_decrypt_expensive_message_happy_path() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_dont_decrypt_expensive_message_bad_s2k() -> Result<()> {
-    let s2k = StringToKey::new_default(&mut thread_rng()); // Default is IteratedAndSalted
+    let s2k = StringToKey::new_default(&mut rand::rng()); // Default is IteratedAndSalted
 
     test_dont_decrypt_expensive_message_ext(s2k, false, Some("unsupported string2key algorithm"))
         .await
@@ -266,7 +266,7 @@ async fn test_dont_decrypt_expensive_message_ext(
 
     let shared_secret_pw = Password::from(format!("securejoin/{bob_fp}/{shared_secret}"));
     let msg = MessageBuilder::from_bytes("", plain);
-    let mut rng = thread_rng();
+    let mut rng = rand::rng();
 
     let mut msg = msg.seipd_v2(
         &mut rng,
