@@ -1970,9 +1970,23 @@ async fn test_keep_member_list_if_possibly_nomember() -> Result<()> {
 /// treat it as Autocrypt-encrypted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_outgoing_msg_forgery() -> Result<()> {
+    let known_key = false;
+    test_outgoing_msg_forgery_ext(known_key).await
+}
+
+/// Like `test_outgoing_msg_forgery`, but Alice already knows the key Malice signs with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_outgoing_msg_forgery_known_key() -> Result<()> {
+    let known_key = true;
+    test_outgoing_msg_forgery_ext(known_key).await
+}
+
+async fn test_outgoing_msg_forgery_ext(known_key: bool) -> Result<()> {
     let mut tcm = TestContextManager::new();
     let export_dir = tempfile::tempdir().unwrap();
     let alice = &tcm.alice().await;
+    let fiona = &tcm.fiona().await;
+
     let alice_addr = &alice.get_primary_self_addr().await?;
     imex(alice, ImexMode::ExportSelfKeys, export_dir.path(), None).await?;
     // We need Bob only to encrypt the forged message to Alice's key, actually Bob doesn't
@@ -1984,6 +1998,27 @@ async fn test_outgoing_msg_forgery() -> Result<()> {
     let malice = &tcm.unconfigured().await;
     malice.configure_addr(alice_addr).await;
 
+    if known_key {
+        // Malice signs with Fiona's key, which Alice already knows.
+        tcm.send_recv_accept(fiona, alice, "hi from fiona").await;
+        let fiona_export_dir = tempfile::tempdir().unwrap();
+        imex(
+            fiona,
+            ImexMode::ExportSelfKeys,
+            fiona_export_dir.path(),
+            None,
+        )
+        .await?;
+        imex(
+            malice,
+            ImexMode::ImportSelfKeys,
+            fiona_export_dir.path(),
+            None,
+        )
+        .await?;
+        malice.assert_warn("Failed to import secret key").await;
+    }
+
     let malice_chat_id = tcm
         .send_recv_accept(bob, malice, "hi from bob")
         .await
@@ -1991,8 +2026,15 @@ async fn test_outgoing_msg_forgery() -> Result<()> {
 
     let sent_msg = malice.send_text(malice_chat_id, "hi from malice").await;
     let msg = alice.recv_msg_opt(&sent_msg).await;
-    assert!(msg.is_none());
-    alice.assert_warn("unencrypted message").await;
+    if known_key {
+        let msg = Message::load_from_db(alice, *msg.unwrap().msg_ids.last().unwrap()).await?;
+        // It's fine if the message is shown, but it must not be shown to come from self:
+        assert_ne!(msg.from_id, ContactId::SELF);
+        assert_eq!(msg.from_id, alice.add_or_lookup_contact_id(fiona).await)
+    } else {
+        assert!(msg.is_none());
+        alice.assert_warn("unencrypted message").await;
+    }
     Ok(())
 }
 
