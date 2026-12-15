@@ -130,11 +130,6 @@ class TestOfflineContact:
         contact2.unblock()
         assert ac1.get_blocked_contacts() == [contact1]
 
-    def test_create_self_contact(self, acfactory):
-        ac1 = acfactory.get_pseudo_configured_account()
-        contact1 = ac1.create_contact(ac1.get_self_contact().addr)
-        assert contact1.id == 1
-
     def test_get_contacts_and_delete(self, acfactory):
         ac1 = acfactory.get_pseudo_configured_account()
         ac2 = acfactory.get_pseudo_configured_account()

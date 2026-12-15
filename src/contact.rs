@@ -1001,10 +1001,6 @@ impl Contact {
         );
         ensure!(origin != Origin::Unknown, "Missing valid origin");
 
-        if context.is_configured().await? && context.is_self_addr(addr).await? {
-            return Ok((ContactId::SELF, sth_modified));
-        }
-
         if !fingerprint.is_empty() && context.is_configured().await? {
             let fingerprint_self = self_fingerprint(context)
                 .await
