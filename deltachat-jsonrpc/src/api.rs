@@ -2633,7 +2633,7 @@ impl CommandApi {
                         .and_then(|m| m.modified())
                         .unwrap_or(std::time::UNIX_EPOCH);
                     sticker_paths.push((
-                        modified,
+                        std::cmp::Reverse(modified),
                         sticker_entry
                             .path()
                             .to_str()
@@ -2644,7 +2644,7 @@ impl CommandApi {
             }
             if !sticker_paths.is_empty() {
                 // Most recently added first.
-                sticker_paths.sort_unstable_by(|a, b| b.cmp(a));
+                sticker_paths.sort_unstable();
                 result.insert(
                     pack_name,
                     sticker_paths.into_iter().map(|(_, path)| path).collect(),
