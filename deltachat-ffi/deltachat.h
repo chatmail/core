@@ -349,6 +349,9 @@ int             dc_context_is_open           (dc_context_t *context);
  * You have to call this function
  * also for accounts returned by dc_accounts_get_account() or dc_accounts_get_selected_account().
  *
+ * If you don't use dc_accounts_t account manager,
+ * make sure to call dc_stop_io() before freeing the last context reference.
+ *
  * @memberof dc_context_t
  * @param context The context object as created by dc_context_new(),
  *     dc_accounts_get_account() or dc_accounts_get_selected_account().
@@ -2901,6 +2904,9 @@ dc_accounts_t* dc_accounts_new_with_event_channel(const char* dir, int writable,
 
 /**
  * Free an account manager object.
+ *
+ * Make sure to call dc_accounts_stop_io() before freeing the last account manager reference,
+ * otherwise I/O loops will remain running and keep context references internally.
  *
  * @memberof dc_accounts_t
  * @param accounts Account manager as created by dc_accounts_new().
