@@ -587,7 +587,7 @@ def test_send_receive_encrypt(acfactory, lp):
 
     lp.sec("wait for ac2 to receive message")
     msg2 = ac2._evtracker.wait_next_incoming_message()
-    assert msg2.text == "message1"
+    assert msg2.text == "message1 (ac1 to ac2)"
 
     lp.sec("create new chat with contact and send back (encrypted) message")
     chat2b = msg2.create_chat()
