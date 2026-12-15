@@ -2223,6 +2223,8 @@ async fn test_forged_from() -> Result<()> {
     let bob = tcm.bob().await;
 
     let bob_chat_id = tcm.send_recv_accept(&alice, &bob, "hi").await.chat_id;
+    // Force Bob to attach his key
+    bob.set_config(Config::GossipPeriod, Some("0")).await?;
     chat::send_text_msg(&bob, bob_chat_id, "hi!".to_string()).await?;
 
     let mut sent_msg = bob.pop_sent_msg().await;
