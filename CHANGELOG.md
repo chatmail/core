@@ -1,5 +1,113 @@
 # Changelog
 
+## [2.70.0] - 2026-12-15
+
+### API-Changes
+
+- [**breaking**] `dc_create_qr_svg()` is changed to add avatars and icons to generated QR codes ([#8977](https://github.com/chatmail/core/pull/8977)).
+- [**breaking**] ignore MIME types passed to `dc_msg_set_file_and_deduplicate()`.
+- [**breaking**] remove APIs to get a list of similar chats.
+- rename JSON-RPC properties to be more consistent ([#7756](https://github.com/chatmail/core/pull/7756)).
+
+### Features / Changes
+
+- [**breaking**] Remove ability to send&receive unencrypted, migrate address-contacts ([#8808](https://github.com/chatmail/core/pull/8808)).
+  - Removed `force_encryption` config; encryption is always forced now
+  - Removed stock string `InvalidUnencryptedMail = 174` (translated as `invalid_unencrypted_tap_to_learn_more`)
+  - Added stock string `NoMoreUnencrypted = 250` (translated as `devicemsg_no_more_unencrypted`)
+  - Remove `DC_INFO_INVALID_UNENCRYPTED_MAIL` / `SystemMessageType::InvalidUnencryptedMail`
+- [**breaking**] Remove ad-hoc groups ([#8974](https://github.com/chatmail/core/pull/8974)).
+  - Removed `create_group_chat_unencrypted` API
+  - Removed stock string `ChatUnencryptedExplanation = 230` (`DC_STR_CHAT_UNENCRYPTED_EXPLANATON`)
+- Autocrypt 2 support (key generation is disabled by default)
+  - Merging and minimization of subkeys.
+  - Mark signature creation timestamp in OpenPGP certificates as critical.
+  - Try to decrypt only with the currently selected key.
+  - Explicitly enable CRC for messages and disable for keys.
+  - Remove public key cache.
+- Allow realtime webxdc apps in channels.
+- Delete webxdc info message together with their webxdc instance ([#8915](https://github.com/chatmail/core/pull/8915)).
+- Delete own webxdc info messages ([#8921](https://github.com/chatmail/core/pull/8921)).
+- Remove NDN-handling code and the remaining usages of allow_unencrypted ([#8927](https://github.com/chatmail/core/pull/8927)).
+- Gracefully ignore missing avatars for QR codes ([#9007](https://github.com/chatmail/core/pull/9007)).
+- Add new community chat relay.
+
+### Fixes
+
+- Do not store own public key from Autocrypt and Autocrypt-Gossip headers.
+- `try_many_times`: retry 5 times instead of 60.
+- Constrain logging in the JSON-RPC client and its tests.
+- Download post-messages only from one transport ([#8939](https://github.com/chatmail/core/pull/8939)).
+- Keep the forwarded flag on attachments sent as pre-message.
+- Don't delete unencrypted messages that were downloaded while `force_encryption` was off ([#8930](https://github.com/chatmail/core/pull/8930)).
+- Do not encrypt to keys that are not valid yet.
+- Emit `ChatModified` event when `can_send` changes during secure join ([#7735](https://github.com/chatmail/core/pull/7735)).
+- In `add_or_lookup()`, don't return `ContactId::SELF` for self addr ([#9019](https://github.com/chatmail/core/pull/9019)).
+
+### Tests
+
+- Add test that no new unnecessary columns are added ([#8913](https://github.com/chatmail/core/pull/8913)).
+- Make tests not depend on unencrypted mail anymore ([#8914](https://github.com/chatmail/core/pull/8914)).
+- Fix flaky test especially when running against fast local relays.
+- Fix a typo in test data to make the tests pass.
+- Remove tests that were only needed for unencrypted mail ([#8924](https://github.com/chatmail/core/pull/8924)).
+- Test that non-rotating subkeys can be selected even if created in the future.
+- Do not rely on deterministic signatures in `test_load_self_generate_concurrent()`.
+- Import `pretty_assertions::assert_eq` in `key` and `pgp` tests.
+
+### Documentation
+
+- sql: document `download` and `available_post_msgs` tables.
+- fix typos in comments and tests ([#8932](https://github.com/chatmail/core/pull/8932)).
+- fix docstrings and dead links ([#8937](https://github.com/chatmail/core/pull/8937)).
+- fix typos reported by scripts/codespell.sh.
+
+### CI
+
+- Do not update `libc` crate with dependabot.
+- Do not run cargo-deny on PRs that do not update dependencies.
+- Group Dependabot minor/patch cargo updates and drop auto-approve.
+- Let automated cargo-deny checks only look at production deps.
+- cargo: don't suggest major sha2 update until rpgp moves to it.
+
+### Miscellaneous Tasks
+
+- update preloaded DNS cache for relays.
+- upgrade rPGP from 0.22.0 to 0.21.1.
+- update rusqlite from 0.37 to 0.42.0.
+- cargo: re-pin unwanted updates.
+- bump cargo-deny-action to v2.1.5.
+- add RUSTSEC exceptions for hickory-proto.
+- cargo: update anyhow from 1.0.104 to 1.0.105.
+- cargo: update astral-tokio-tar from 0.7.0 to 0.7.1.
+- cargo: update bytes from 1.12.1 to 1.12.2.
+- cargo: update kamadak-exif from 0.6.1 to 0.6.2.
+- cargo: update mailparse from 0.18.0 to 0.19.0.
+- cargo: update mime from 0.3.17 to 0.3.18.
+- cargo: update pin-project from 1.1.13 to 1.2.0.
+- cargo: update regex from 1.13.1 to 1.13.2.
+- cargo: update rusqlite from 0.42.0 to 0.43.0.
+- cargo: update smallvec from 1.16.4 to 1.16.6.
+- cargo: update the cargo group with 11 updates.
+- cargo: update `url` to 2.5.9.
+- cargo: update walkdir from 2.5.0 to 2.5.1.
+- cargo: update webpki-roots from 1.0.11 to 1.0.12.
+- deps: update dependabot/fetch-metadata from 3.0.0 to 3.1.0.
+- deps: update pypa/gh-action-pypi-publish from 1.14.2 to 1.14.3.
+- deps: update taiki-e/install-action from 2.87.31 to 2.90.11.
+- deps: update zizmorcore/zizmor-action from 0.8.0 to 0.9.2.
+- update mail-builder from 2.0.0 to 2.0.1.
+- update pin-project-lite from 0.2.16 to 0.2.19.
+- update serde from 1.0.229 to 1.0.230.
+- update `serde_json` to 1.0.157.
+
+### Refactor
+
+- remove unused code to add headers to ASCII-armored keys.
+- do not use pgp::types::Timestamp::now().
+- add `now` argument to `pk_encrypt()` and `pubkey_can_encrypt()`.
+- use `binding_signature()` helper when selecting subkeys.
+
 ## [2.69.0] - 2026-11-09
 
 ### CI
@@ -9187,3 +9295,4 @@ https://github.com/chatmail/core/pulls?q=is%3Apr+is%3Aclosed
 [2.67.0]: https://github.com/chatmail/core/compare/v2.66.0..v2.67.0
 [2.68.0]: https://github.com/chatmail/core/compare/v2.67.0..v2.68.0
 [2.69.0]: https://github.com/chatmail/core/compare/v2.68.0..v2.69.0
+[2.70.0]: https://github.com/chatmail/core/compare/v2.69.0..v2.70.0
