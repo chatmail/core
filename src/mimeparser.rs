@@ -1048,7 +1048,7 @@ impl MimeMessage {
     /// Returns whether the decrypted data contains the given `&str`.
     pub(crate) fn decoded_data_contains(&self, s: &str) -> bool {
         assert!(self.decryption_error.is_none());
-        let decoded_str = str::from_utf8(&self.decoded_data).unwrap();
+        let decoded_str = String::from_utf8_lossy(&self.decoded_data);
         decoded_str.contains(s)
     }
 

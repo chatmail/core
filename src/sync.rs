@@ -287,7 +287,9 @@ impl Context {
     }
 
     pub(crate) fn build_sync_part(&self, json: String) -> MimePart<'static> {
-        MimePart::new("application/json", json).attachment("multi-device-sync.json")
+        MimePart::new("application/json", json)
+            .attachment("multi-device-sync.json")
+            .transfer_encoding("binary")
     }
 
     /// Takes a JSON string created by `build_sync_json()`

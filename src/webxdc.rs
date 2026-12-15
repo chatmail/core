@@ -656,7 +656,9 @@ impl Context {
     }
 
     pub(crate) fn build_status_update_part(&self, json: &str) -> MimePart<'static> {
-        MimePart::new("application/json", json.as_bytes().to_vec()).attachment("status-update.json")
+        MimePart::new("application/json", json.as_bytes().to_vec())
+            .attachment("status-update.json")
+            .transfer_encoding("binary")
     }
 
     /// Receives status updates from receive_imf to the database
