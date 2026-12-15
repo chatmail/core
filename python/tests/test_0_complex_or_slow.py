@@ -53,9 +53,7 @@ class TestGroupStressTests:
         assert sysmsg.chat.num_contacts() == 4
 
         lp.sec("ac5: waiting for message about addition to the chat")
-        sysmsg = ac5._evtracker.wait_next_incoming_message()
-        msg = sysmsg.chat.send_text("hello!")
-        # Message should be encrypted because keys of other members are gossiped
+        ac5._evtracker.wait_next_incoming_message()
 
 
 def test_qr_group_join_and_chatting(acfactory, lp):
@@ -79,7 +77,7 @@ def test_qr_group_join_and_chatting(acfactory, lp):
     lp.sec("ac1: send message")
     chat1.send_text("hello")
 
-    lp.sec("ac2: read message and check that it is encrypted")
+    lp.sec("ac2: read message")
     msg = ac2._evtracker.wait_next_incoming_message()
     assert msg.text == "hello"
 

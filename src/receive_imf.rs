@@ -1221,7 +1221,6 @@ async fn do_chat_assignment(
                         create_or_lookup_mailinglist_or_broadcast(
                             context,
                             allow_creation,
-                            create_blocked,
                             mailinglist_header,
                             from_id,
                             mime_parser,
@@ -3014,7 +3013,6 @@ fn mailinglist_header_listid(list_id_header: &str) -> Result<String> {
 async fn create_or_lookup_mailinglist_or_broadcast(
     context: &Context,
     allow_creation: bool,
-    create_blocked: Blocked,
     list_id_header: &str,
     from_id: ContactId,
     mime_parser: &MimeMessage,
@@ -3059,7 +3057,7 @@ async fn create_or_lookup_mailinglist_or_broadcast(
         chatlist_events::emit_chatlist_changed(context);
         chatlist_events::emit_chatlist_item_changed(context, chat_id);
 
-        Ok(Some((chat_id, create_blocked, true)))
+        Ok(Some((chat_id, Blocked::Not, true)))
     } else {
         info!(context, "Creating list forbidden by caller.");
         Ok(None)

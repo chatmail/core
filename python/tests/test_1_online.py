@@ -583,7 +583,7 @@ def test_send_receive_encrypt(acfactory, lp):
     chat = ac1.create_chat(ac2)
 
     lp.sec("sending text message from ac1 to ac2")
-    chat.send_text("message1")
+    chat.send_text("message1 (ac1 to ac2)")
 
     lp.sec("wait for ac2 to receive message")
     msg2 = ac2._evtracker.wait_next_incoming_message()
@@ -591,11 +591,11 @@ def test_send_receive_encrypt(acfactory, lp):
 
     lp.sec("create new chat with contact and send back (encrypted) message")
     chat2b = msg2.create_chat()
-    chat2b.send_text("message-back")
+    chat2b.send_text("message2 (ac2 to ac1)")
 
     lp.sec("wait for ac1 to receive message")
     msg3 = ac1._evtracker.wait_next_incoming_message()
-    assert msg3.text == "message-back"
+    assert msg3.text == "message2 (ac2 to ac1)"
     assert msg3.is_in_fresh()
 
     # test get_fresh_messages
@@ -606,9 +606,9 @@ def test_send_receive_encrypt(acfactory, lp):
     assert not list(ac1.get_fresh_messages())
 
     lp.sec("create group chat with two members")
-    chat = ac1.create_group_chat("encryption test")
+    chat = ac1.create_group_chat("Group with ac1 and ac2")
     chat.add_contact(ac2)
-    chat.send_text("test not encrypt")
+    chat.send_text("message3 (ac1 to group with ac2)")
     ac1._evtracker.get_matching("DC_EVENT_SMTP_MESSAGE_SENT")
 
 
