@@ -1459,3 +1459,77 @@ async fn test_join_request_deleted_on_all_relays() -> Result<()> {
     assert!(deleted);
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_secure_join_group_can_send_and_event() -> Result<()> {
+    let mut tcm = TestContextManager::new();
+    let alice = &tcm.alice().await;
+    let bob = &tcm.bob().await;
+
+    let alice_chat_id = chat::create_group(alice, "the chat").await?;
+
+    tcm.section("Step 1: Generate QR-code");
+    let qr = get_securejoin_qr(alice, Some(alice_chat_id)).await?;
+
+    tcm.section("Step 2: Bob scans QR-code, sends vc-request-pubkey");
+    let bob_chat_id = join_securejoin(bob, &qr).await?;
+
+    tcm.section("Step 3: Alice receives vc-request-pubkey, sends vc-pubkey");
+    alice.recv_msg_trash(&bob.pop_sent_msg().await).await;
+
+    tcm.section("Step 4: Bob receives vc-pubkey, sends vc-request-with-auth");
+    bob.recv_msg_trash(&alice.pop_sent_msg().await).await;
+
+    tcm.section("Step 5+6: Alice receives vc-request-with-auth, sends vg-member-added");
+    alice.recv_msg_trash(&bob.pop_sent_msg().await).await;
+
+    let bob_chat = Chat::load_from_db(bob, bob_chat_id).await?;
+    assert_eq!(
+        bob_chat.why_cant_send(bob).await?,
+        Some(CantSendReason::NotAMember)
+    );
+    bob.evtracker.clear_events();
+
+    tcm.section("Step 7: Bob receives vg-member-added");
+    bob.recv_msg(&alice.pop_sent_msg().await).await;
+    bob.evtracker
+        .get_matching(|typ| typ == &EventType::ChatModified(bob_chat_id))
+        .await;
+    let bob_chat = Chat::load_from_db(bob, bob_chat_id).await?;
+    assert_eq!(bob_chat.why_cant_send(bob).await?, None);
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_secure_join_contact_can_send_and_event() -> Result<()> {
+    let mut tcm = TestContextManager::new();
+    let alice = &tcm.alice().await;
+    let bob = &tcm.bob().await;
+
+    tcm.section("Step 1: Generate QR-code");
+    let qr = get_securejoin_qr(alice, None).await?;
+
+    tcm.section("Step 2: Bob scans QR-code, sends vc-request-pubkey");
+    let bob_chat_id = join_securejoin(bob, &qr).await?;
+
+    tcm.section("Step 3: Alice receives vc-request-pubkey, sends vc-pubkey");
+    alice.recv_msg_trash(&bob.pop_sent_msg().await).await;
+
+    let bob_chat = Chat::load_from_db(bob, bob_chat_id).await?;
+    assert_eq!(
+        bob_chat.why_cant_send(bob).await?,
+        Some(CantSendReason::MissingKey)
+    );
+    bob.evtracker.clear_events();
+
+    tcm.section("Step 4: Bob receives vc-pubkey, sends vc-request-with-auth");
+    bob.recv_msg_trash(&alice.pop_sent_msg().await).await;
+    bob.evtracker
+        .get_matching(|typ| typ == &EventType::ChatModified(bob_chat_id))
+        .await;
+    let bob_chat = Chat::load_from_db(bob, bob_chat_id).await?;
+    assert_eq!(bob_chat.why_cant_send(bob).await?, None);
+
+    Ok(())
+}
