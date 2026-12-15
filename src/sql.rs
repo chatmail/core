@@ -223,7 +223,7 @@ impl Sql {
         // By downgrading, receiving a mailinglist message, and upgrading again,
         // a user might get a chattype mailinglist=140 in the database.
         // The following statement makes sure that loading the chat or chatlist doesn't fail.
-        // When DCBACKUP_VERSION is increased to more then 5, this test can be removed.
+        // When DCBACKUP_VERSION is increased to more than 5, this statement can be removed.
         self.execute("UPDATE chats SET type=? WHERE type=140", (Chattype::Group,))
             .await?;
 
