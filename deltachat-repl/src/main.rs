@@ -144,14 +144,12 @@ impl Completer for DcHelper {
     }
 }
 
-const IMEX_COMMANDS: [&str; 9] = [
+const IMEX_COMMANDS: [&str; 7] = [
     "has-backup",
     "export-backup",
     "import-backup",
     "send-backup",
     "receive-backup",
-    "export-keys",
-    "import-keys",
     "poke",
     "stop",
 ];

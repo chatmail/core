@@ -303,7 +303,6 @@ pub enum EventType {
     },
 
     /// A file has been exported. A file has been written by imex().
-    /// This event may be sent multiple times by a single call to imex().
     ///
     /// A typical purpose for a handler of this event may be to make the file public to some system
     /// services.

@@ -2275,8 +2275,6 @@ dc_contact_t*   dc_get_contact               (dc_context_t* context, uint32_t co
 
 // import/export and tools
 
-#define         DC_IMEX_EXPORT_SELF_KEYS      1 // param1 is a directory where the keys are written to
-#define         DC_IMEX_IMPORT_SELF_KEYS      2 // param1 is a directory where the keys are searched in and read from
 #define         DC_IMEX_EXPORT_BACKUP        11 // param1 is a directory where the backup is written to, param2 is a passphrase to encrypt the backup
 #define         DC_IMEX_IMPORT_BACKUP        12 // param1 is the file with the backup to import, param2 is the backup's passphrase
 
@@ -2296,15 +2294,6 @@ dc_contact_t*   dc_get_contact               (dc_context_t* context, uint32_t co
  * - **DC_IMEX_IMPORT_BACKUP** (12) - `param1` is the file (not: directory) to import. `param2` is the passphrase.
  *   The file is normally created by DC_IMEX_EXPORT_BACKUP and detected by dc_imex_has_backup(). Importing a backup
  *   is only possible as long as the context is not configured or used in another way.
- *
- * - **DC_IMEX_EXPORT_SELF_KEYS** (1) - Export all private keys and all public keys of the user to the
- *   directory given as `param1`. The default key is written to the files `public-key-default.asc`
- *   and `private-key-default.asc`, if there are more keys, they are written to files as
- *   `public-key-<id>.asc` and `private-key-<id>.asc`
- *
- * - **DC_IMEX_IMPORT_SELF_KEYS** (2) - Import private keys found in the directory given as `param1`.
- *   The last imported key is made the default keys unless its name contains the string `legacy`. Public keys are not imported.
- *   If `param1` is a filename, import the private key from the file and make it the default.
  *
  * While dc_imex() returns immediately, the started job may take a while,
  * you can stop it using dc_stop_ongoing_process(). During execution of the job,
@@ -6091,7 +6080,6 @@ void dc_event_unref(dc_event_t* event);
 
 /**
  * A file has been exported. A file has been written by dc_imex().
- * This event may be sent multiple times by a single call to dc_imex().
  *
  * A typical purpose for a handler of this event may be to make the file public to some system
  * services.

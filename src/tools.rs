@@ -459,25 +459,6 @@ pub(crate) async fn create_folder(context: &Context, path: &Path) -> Result<(), 
     }
 }
 
-/// Write a the given content to provided file path.
-pub(crate) async fn write_file(
-    context: &Context,
-    path: &Path,
-    buf: &[u8],
-) -> Result<(), io::Error> {
-    let path_abs = get_abs_path(context, path);
-    fs::write(&path_abs, buf).await.map_err(|err| {
-        warn!(
-            context,
-            "Cannot write {} bytes to \"{}\": {}",
-            buf.len(),
-            path.display(),
-            err
-        );
-        err
-    })
-}
-
 /// Reads the file and returns its context as a byte vector.
 pub async fn read_file(context: &Context, path: &Path) -> Result<Vec<u8>> {
     let path_abs = get_abs_path(context, path);
