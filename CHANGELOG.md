@@ -1,5 +1,35 @@
 # Changelog
 
+## [2.71.0] - 2026-12-16
+
+### API-Changes
+
+- [**breaking**] Remove APIs around unencrypted messages ([#9006](https://github.com/chatmail/core/pull/9006)).
+  - C-FFI removals:
+    - `dc_add_address_book()`
+    - `dc_chat_get_mailinglist_addr()`
+    - `DC_QR_FPR_OK`
+    - `DC_QR_ADDR`
+    - `dc_chat_is_encrypted()`
+    - `dc_msg_get_showpadlock()`
+    - `dc_contact_is_key_contact()`
+    - `DC_CHAT_TYPE_MAILINGLIST`
+    - `dc_create_contact() (deprecated)`
+    - `dc_lookup_contact_id_by_addr() (deprecated)`
+  - JsonRPC removals:
+    - `FullChat.is_encrypted`
+    - `BasicChat.is_encrypted`
+    - `FullChat.mailing_list_address`
+    - `ChatType.Mailinglist`
+    - `Contact.is_key_contact`
+    - `Contact.e2ee_avail,`
+    - `Message.show_padlock`
+    - `Qr.FprOk`
+    - `Qr.Addr`
+    - `create_contact() (deprecated)`
+    - `lookup_contact_id_by_addr() (deprecated)`
+  - Note that the `force_encryption` config and some other APIs were already removed in 2.70.0
+
 ## [2.70.0] - 2026-12-15
 
 ### API-Changes
@@ -9296,3 +9326,4 @@ https://github.com/chatmail/core/pulls?q=is%3Apr+is%3Aclosed
 [2.68.0]: https://github.com/chatmail/core/compare/v2.67.0..v2.68.0
 [2.69.0]: https://github.com/chatmail/core/compare/v2.68.0..v2.69.0
 [2.70.0]: https://github.com/chatmail/core/compare/v2.69.0..v2.70.0
+[2.71.0]: https://github.com/chatmail/core/compare/v2.70.0..v2.71.0

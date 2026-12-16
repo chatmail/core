@@ -1345,7 +1345,7 @@ dependencies = [
 
 [[package]]
 name = "deltachat"
-version = "2.71.0-dev"
+version = "2.71.0"
 dependencies = [
  "anyhow",
  "astral-tokio-tar",
@@ -1452,7 +1452,7 @@ dependencies = [
 
 [[package]]
 name = "deltachat-jsonrpc"
-version = "2.71.0-dev"
+version = "2.71.0"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -1473,14 +1473,14 @@ dependencies = [
 
 [[package]]
 name = "deltachat-jsonrpc-bindings"
-version = "2.71.0-dev"
+version = "2.71.0"
 dependencies = [
  "deltachat-jsonrpc",
 ]
 
 [[package]]
 name = "deltachat-repl"
-version = "2.71.0-dev"
+version = "2.71.0"
 dependencies = [
  "anyhow",
  "deltachat",
@@ -1496,7 +1496,7 @@ dependencies = [
 
 [[package]]
 name = "deltachat-rpc-server"
-version = "2.71.0-dev"
+version = "2.71.0"
 dependencies = [
  "anyhow",
  "deltachat",
@@ -1526,7 +1526,7 @@ dependencies = [
 
 [[package]]
 name = "deltachat_ffi"
-version = "2.71.0-dev"
+version = "2.71.0"
 dependencies = [
  "anyhow",
  "deltachat",
