@@ -17,15 +17,16 @@ use crate::test_utils::{self, receive_encrypted_imf};
 use crate::test_utils::{E2EE_INFO_MSGS, TestContext, TestContextManager, alice_keypair};
 use crate::tools::{SystemTime, time};
 
+/// Tests that unsigned messages are not treated as outgoing even if the email address matches.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_outgoing() -> Result<()> {
+async fn test_unsigned_not_outgoing() -> Result<()> {
     let context = TestContext::new_alice().await;
     let raw = b"Received: (Postfix, from userid 1000); Mon, 4 Dec 2006 14:51:39 +0100 (CET)\n\
                 From: alice@example.org\n\
                 \n\
                 hello";
     let mimeparser = MimeMessage::from_bytes(&context.ctx, &raw[..]).await?;
-    assert_eq!(mimeparser.incoming, false);
+    assert_eq!(mimeparser.incoming, true);
     Ok(())
 }
 
@@ -2007,15 +2008,13 @@ async fn test_outgoing_msg_forgery_ext(known_key: bool) -> Result<()> {
 
     let sent_msg = malice.send_text(malice_chat_id, "hi from malice").await;
     let msg = alice.recv_msg_opt(&sent_msg).await;
+    let msg = Message::load_from_db(alice, *msg.unwrap().msg_ids.last().unwrap()).await?;
+    // It's fine if the message is shown, but it must not be shown to come from self:
+    assert_ne!(msg.from_id, ContactId::SELF);
     if known_key {
-        let msg = Message::load_from_db(alice, *msg.unwrap().msg_ids.last().unwrap()).await?;
-        // It's fine if the message is shown, but it must not be shown to come from self:
-        assert_ne!(msg.from_id, ContactId::SELF);
-        assert_eq!(msg.from_id, alice.add_or_lookup_contact_id(fiona).await)
-    } else {
-        assert!(msg.is_none());
-        alice.assert_warn("unencrypted message").await;
+        assert_eq!(msg.from_id, alice.add_or_lookup_contact_id(fiona).await);
     }
+    assert_eq!(msg.from_id, alice.add_or_lookup_contact_id(malice).await);
     Ok(())
 }
 
@@ -2220,9 +2219,6 @@ async fn test_forged_from() -> Result<()> {
     // We take the address from the encrypted part
     // and send replies there.
     assert_eq!(contact.get_addr(), "bob@example.net");
-    alice
-        .assert_warn(r#"Autocrypt header address "bob@example.net" is not "notbob@example.net""#)
-        .await;
     alice
         .assert_warn("From header in encrypted part doesn't match the outer one")
         .await;

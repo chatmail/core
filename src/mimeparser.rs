@@ -328,8 +328,6 @@ impl MimeMessage {
 
         let mut gossiped_keys = Default::default();
 
-        let from_is_not_self_addr = !context.is_self_addr(&from.addr).await?;
-
         let mut aheader_values = mail.headers.get_all_values(HeaderDef::Autocrypt.into());
 
         let mut pre_message = if mail
@@ -393,25 +391,16 @@ impl MimeMessage {
         };
 
         let mut autocrypt_header = None;
-        if from_is_not_self_addr {
-            // See `get_all_addresses_from_header()` for why we take the last valid header.
-            for val in aheader_values.iter().rev() {
-                autocrypt_header = match Aheader::from_str(val) {
-                    Ok(header) if addr_cmp(&header.addr, &from.addr) => Some(header),
-                    Ok(header) => {
-                        warn!(
-                            context,
-                            "Autocrypt header address {:?} is not {:?}.", header.addr, from.addr
-                        );
-                        continue;
-                    }
-                    Err(err) => {
-                        warn!(context, "Failed to parse Autocrypt header: {:#}.", err);
-                        continue;
-                    }
-                };
-                break;
-            }
+        // See `get_all_addresses_from_header()` for why we take the last valid header.
+        for val in aheader_values.iter().rev() {
+            autocrypt_header = match Aheader::from_str(val) {
+                Ok(header) => Some(header),
+                Err(err) => {
+                    warn!(context, "Failed to parse Autocrypt header: {:#}.", err);
+                    continue;
+                }
+            };
+            break;
         }
 
         let autocrypt_fingerprint = if let Some(autocrypt_header) = &autocrypt_header {
@@ -424,14 +413,10 @@ impl MimeMessage {
             None
         };
 
-        let mut public_keyring = if from_is_not_self_addr {
-            if let Some(autocrypt_header) = autocrypt_header {
-                vec![autocrypt_header.public_key]
-            } else {
-                vec![]
-            }
+        let mut public_keyring = if let Some(autocrypt_header) = autocrypt_header {
+            vec![autocrypt_header.public_key]
         } else {
-            key::load_self_public_keyring(context).await?
+            vec![]
         };
 
         if let Some(signature) = match &decrypted_msg {
@@ -467,6 +452,12 @@ impl MimeMessage {
                 {
                     let public_key = SignedPublicKey::from_slice(&public_key_bytes)?;
                     public_keyring.push(public_key)
+                }
+
+                if key::self_fingerprint_opt(context).await? == Some(issuer_fingerprint.as_str())
+                    && let Some(public_key) = key::load_self_public_key_opt(context).await?
+                {
+                    public_keyring.push(public_key);
                 }
             }
         }
@@ -614,9 +605,8 @@ impl MimeMessage {
         let incoming = if let Some((ref sig_fp, _)) = signature {
             sig_fp.hex() != key::self_fingerprint(context).await?
         } else {
-            // rare case of getting a cleartext message
-            // so we determine 'incoming' flag by From-address
-            from_is_not_self_addr
+            // If the message is not signed, it is not sent by us.
+            true
         };
 
         let mut parser = MimeMessage {
