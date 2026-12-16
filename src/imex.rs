@@ -38,7 +38,7 @@ pub(crate) const BLOBS_BACKUP_NAME: &str = "blobs_backup";
 #[derive(Debug, Display, Copy, Clone, PartialEq, Eq, FromPrimitive, ToPrimitive)]
 #[repr(u32)]
 pub enum ImexMode {
-    /// Export a backup to the directory given as `path` with the given `passphrase`.
+    /// Export a backup to the directory given as `path`.
     /// The backup contains all contacts, chats, images and other data and device independent settings.
     /// The backup does not contain device dependent settings as ringtones or LED notification settings.
     /// The name of the backup is `delta-chat-backup-<day>-<number>-<addr>.tar`.
@@ -64,17 +64,12 @@ pub enum ImexMode {
 ///
 /// Only one import-/export-progress can run at the same time.
 /// To cancel an import-/export-progress, drop the future returned by this function.
-pub async fn imex(
-    context: &Context,
-    what: ImexMode,
-    path: &Path,
-    passphrase: Option<String>,
-) -> Result<()> {
+pub async fn imex(context: &Context, what: ImexMode, path: &Path) -> Result<()> {
     let cancel = context.alloc_ongoing().await?;
 
     let res = {
         let _guard = context.scheduler.pause(context).await?;
-        imex_inner(context, what, path, passphrase)
+        imex_inner(context, what, path)
             .race(async {
                 cancel.recv().await.ok();
                 Err(format_err!("canceled"))
@@ -123,12 +118,7 @@ pub async fn has_backup(_context: &Context, dir_name: &Path) -> Result<String> {
     }
 }
 
-async fn imex_inner(
-    context: &Context,
-    what: ImexMode,
-    path: &Path,
-    passphrase: Option<String>,
-) -> Result<()> {
+async fn imex_inner(context: &Context, what: ImexMode, path: &Path) -> Result<()> {
     info!(
         context,
         "{} path: {}",
@@ -151,26 +141,15 @@ async fn imex_inner(
     }
 
     match what {
-        ImexMode::ExportBackup => {
-            export_backup(context, path, passphrase.unwrap_or_default()).await
-        }
-        ImexMode::ImportBackup => {
-            import_backup(context, path, passphrase.unwrap_or_default()).await
-        }
+        ImexMode::ExportBackup => export_backup(context, path).await,
+        ImexMode::ImportBackup => import_backup(context, path).await,
     }
 }
 
 /// Imports backup into the currently open database.
 ///
 /// The contents of the currently open database will be lost.
-///
-/// `passphrase` is the passphrase used to open backup database. If backup is unencrypted, pass
-/// empty string here.
-async fn import_backup(
-    context: &Context,
-    backup_to_import: &Path,
-    passphrase: String,
-) -> Result<()> {
+async fn import_backup(context: &Context, backup_to_import: &Path) -> Result<()> {
     let backup_file = File::open(backup_to_import).await?;
     let file_size = backup_file.metadata().await?.len();
     info!(
@@ -181,7 +160,7 @@ async fn import_backup(
         context.get_dbfile().display()
     );
 
-    import_backup_stream(context, backup_file, file_size, passphrase).await?;
+    import_backup_stream(context, backup_file, file_size).await?;
     Ok(())
 }
 
@@ -202,7 +181,6 @@ pub(crate) async fn import_backup_stream<R: tokio::io::AsyncRead + Unpin>(
     context: &Context,
     backup_file: R,
     file_size: u64,
-    passphrase: String,
 ) -> Result<()> {
     ensure!(
         !context.is_configured().await?,
@@ -213,7 +191,7 @@ pub(crate) async fn import_backup_stream<R: tokio::io::AsyncRead + Unpin>(
         "Cannot import backup, IO is running"
     );
 
-    import_backup_stream_inner(context, backup_file, file_size, passphrase)
+    import_backup_stream_inner(context, backup_file, file_size)
         .await
         .0
 }
@@ -286,7 +264,6 @@ async fn import_backup_stream_inner<R: tokio::io::AsyncRead + Unpin>(
     context: &Context,
     backup_file: R,
     file_size: u64,
-    passphrase: String,
 ) -> (Result<()>,) {
     let backup_file = ProgressReader::new(backup_file, context.clone(), file_size);
     let mut archive = Archive::new(backup_file);
@@ -333,7 +310,7 @@ async fn import_backup_stream_inner<R: tokio::io::AsyncRead + Unpin>(
     if res.is_ok() {
         res = context
             .sql
-            .import(&unpacked_database, passphrase.clone())
+            .import(&unpacked_database)
             .await
             .context("cannot import unpacked database");
     }
@@ -359,12 +336,7 @@ async fn import_backup_stream_inner<R: tokio::io::AsyncRead + Unpin>(
         for blob in blobs {
             fs::remove_file(&blob).await.log_err(context).ok();
         }
-        context
-            .sql
-            .open(context, "".to_string())
-            .await
-            .log_err(context)
-            .ok();
+        context.sql.open(context).await.log_err(context).ok();
     }
     if res.is_ok() {
         delete_and_reset_all_device_msgs(context)
@@ -417,11 +389,9 @@ fn get_next_backup_path(
     bail!("could not create backup file, disk full?");
 }
 
-/// Exports the database to a separate file with the given passphrase.
-///
-/// Set passphrase to empty string to export the database unencrypted.
+/// Exports the database to a separate file.
 #[expect(clippy::arithmetic_side_effects)]
-async fn export_backup(context: &Context, dir: &Path, passphrase: String) -> Result<()> {
+async fn export_backup(context: &Context, dir: &Path) -> Result<()> {
     // get a fine backup file name (the name includes the date so that multiple backup instances are possible)
     let now = time();
     let fingerprint = self_fingerprint(context).await?;
@@ -429,7 +399,7 @@ async fn export_backup(context: &Context, dir: &Path, passphrase: String) -> Res
     let temp_db_path = TempPathGuard::new(temp_db_path);
     let temp_path = TempPathGuard::new(temp_path);
 
-    export_database(context, &temp_db_path, passphrase)
+    export_database(context, &temp_db_path)
         .await
         .context("could not export database")?;
 
@@ -557,13 +527,13 @@ where
     Ok(())
 }
 
-/// Exports the database to *dest*, encrypted using *passphrase*.
+/// Exports the database to *dest*.
 ///
 /// The directory of *dest* must already exist, if *dest* itself exists it will be
 /// overwritten.
 ///
 /// This also verifies that IO is not running during the export.
-async fn export_database(context: &Context, dest: &Path, passphrase: String) -> Result<()> {
+async fn export_database(context: &Context, dest: &Path) -> Result<()> {
     ensure!(
         !context.scheduler.is_running().await,
         "cannot export backup, IO is running"
@@ -573,6 +543,7 @@ async fn export_database(context: &Context, dest: &Path, passphrase: String) -> 
     let dest = dest
         .to_str()
         .with_context(|| format!("path {} is not valid unicode", dest.display()))?;
+    let mut dest_conn = rusqlite::Connection::open(dest)?;
 
     context.set_config(Config::BccSelf, Some("1")).await?;
     context
@@ -583,22 +554,12 @@ async fn export_database(context: &Context, dest: &Path, passphrase: String) -> 
     context
         .sql
         .call_write(|conn| {
-            conn.execute("VACUUM;", ())
-                .map_err(|err| warn!(context, "Vacuum failed, exporting anyway {err}"))
-                .ok();
-            conn.execute("ATTACH DATABASE ? AS backup KEY ?", (dest, passphrase))
-                .context("failed to attach backup database")?;
-            let res = conn
-                .query_row("SELECT sqlcipher_export('backup')", [], |_row| Ok(()))
-                .context("failed to export to attached backup database");
-            conn.execute(
-                "UPDATE backup.config SET value='0' WHERE keyname='verified_one_on_one_chats';",
-                [],
-            )
-            .ok(); // Deprecated 2025-07. If verified_one_on_one_chats was not set, this errors, which we ignore
-            conn.execute("DETACH DATABASE backup", [])
-                .context("failed to detach backup database")?;
-            res?;
+            if let Err(err) = conn.execute("VACUUM", ()) {
+                warn!(context, "Vacuum failed, exporting anyway: {err:#}.");
+            }
+
+            let backup = rusqlite::backup::Backup::new(conn, &mut dest_conn)?;
+            backup.run_to_completion(5, std::time::Duration::ZERO, None)?;
             Ok(())
         })
         .await
@@ -636,7 +597,7 @@ mod tests {
 
         // export from context1
         assert!(
-            imex(&context1, ImexMode::ExportBackup, backup_dir.path(), None)
+            imex(&context1, ImexMode::ExportBackup, backup_dir.path())
                 .await
                 .is_ok()
         );
@@ -648,22 +609,8 @@ mod tests {
         // import to context2
         let backup = has_backup(&context2, backup_dir.path()).await?;
 
-        // Import of unencrypted backup with incorrect "foobar" backup passphrase fails.
         assert!(
-            imex(
-                &context2,
-                ImexMode::ImportBackup,
-                backup.as_ref(),
-                Some("foobar".to_string())
-            )
-            .await
-            .is_err()
-        );
-        context2.assert_error("file is not a database").await;
-        context2.assert_warn("IMEX failed to complete").await;
-
-        assert!(
-            imex(&context2, ImexMode::ImportBackup, backup.as_ref(), None)
+            imex(&context2, ImexMode::ImportBackup, backup.as_ref())
                 .await
                 .is_ok()
         );
@@ -695,7 +642,7 @@ mod tests {
         context1.set_config_bool(Config::IsMuted, true).await?;
         assert_eq!(context1.get_config_bool(Config::IsMuted).await?, true);
 
-        imex(context1, ImexMode::ExportBackup, backup_dir.path(), None).await?;
+        imex(context1, ImexMode::ExportBackup, backup_dir.path()).await?;
         let _event = context1
             .evtracker
             .get_matching(|evt| matches!(evt, EventType::ImexProgress(1000)))
@@ -703,7 +650,7 @@ mod tests {
 
         let context2 = &TestContext::new().await;
         let backup = has_backup(context2, backup_dir.path()).await?;
-        imex(context2, ImexMode::ImportBackup, backup.as_ref(), None).await?;
+        imex(context2, ImexMode::ImportBackup, backup.as_ref()).await?;
         let _event = context2
             .evtracker
             .get_matching(|evt| matches!(evt, EventType::ImexProgress(1000)))
@@ -731,7 +678,7 @@ mod tests {
 
         tcm.section("export from context1");
         assert!(
-            imex(&context1, ImexMode::ExportBackup, backup_dir.path(), None)
+            imex(&context1, ImexMode::ExportBackup, backup_dir.path())
                 .await
                 .is_ok()
         );
@@ -749,7 +696,7 @@ mod tests {
             ar.unpack(&unpack_dir).await?;
 
             let sql = sql::Sql::new(unpack_dir.path().join(DBFILE_BACKUP_NAME));
-            sql.open(&context2, "".to_string()).await?;
+            sql.open(&context2).await?;
             assert_eq!(
                 sql.get_raw_config_int("backup_version").await?.unwrap(),
                 DCBACKUP_VERSION
@@ -765,7 +712,7 @@ mod tests {
         }
 
         tcm.section("import to context2");
-        let err = imex(&context2, ImexMode::ImportBackup, &modified_backup, None)
+        let err = imex(&context2, ImexMode::ImportBackup, &modified_backup)
             .await
             .unwrap_err();
         assert!(err.to_string().starts_with("This profile is from a newer version of Delta Chat. Please update Delta Chat and try again"));
@@ -797,20 +744,15 @@ mod tests {
         assert!(!context2.is_configured().await?);
 
         // export from context1
-        imex(&context1, ImexMode::ExportBackup, backup_dir.path(), None).await?;
+        imex(&context1, ImexMode::ExportBackup, backup_dir.path()).await?;
 
         // import to context2
         let backup = has_backup(&context2, backup_dir.path()).await?;
         let context2_cloned = context2.clone();
         let handle = task::spawn(async move {
-            imex(
-                &context2_cloned,
-                ImexMode::ImportBackup,
-                backup.as_ref(),
-                None,
-            )
-            .await
-            .unwrap();
+            imex(&context2_cloned, ImexMode::ImportBackup, backup.as_ref())
+                .await
+                .unwrap();
         });
 
         while !handle.is_finished() {
@@ -833,7 +775,7 @@ mod tests {
         let context = &tcm.unconfigured().await;
 
         let backup_path = Path::new("test-data/core-1.86.0-backup.tar");
-        imex(context, ImexMode::ImportBackup, backup_path, None).await?;
+        imex(context, ImexMode::ImportBackup, backup_path).await?;
 
         Ok(())
     }

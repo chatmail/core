@@ -65,7 +65,7 @@ class Account:
     _logid: str
     _evtracker: "FFIEventTracker"
 
-    def __init__(self, db_path, os_name=None, logging=True, closed=False) -> None:
+    def __init__(self, db_path, os_name=None, logging=True) -> None:
         from .events import EventThread
 
         """initialize account object.
@@ -74,8 +74,6 @@ class Account:
                         will be created if it doesn't exist.
         :param os_name: [Deprecated]
         :param logging: enable logging for this account
-        :param closed: set to True to avoid automatically opening the account
-                       after creation.
         """
         # initialize per-account plugin system
         self._pm = hookspec.PerAccount._make_plugin_manager()
@@ -87,7 +85,7 @@ class Account:
         if hasattr(db_path, "encode"):
             db_path = db_path.encode("utf8")
 
-        ptr = lib.dc_context_new_closed(db_path) if closed else lib.dc_context_new(ffi.NULL, db_path, ffi.NULL)
+        ptr = lib.dc_context_new(ffi.NULL, db_path, ffi.NULL)
         if ptr == ffi.NULL:
             raise ValueError(f"Could not dc_context_new: {os_name} {db_path}")
         self._dc_context = ffi.gc(
@@ -100,17 +98,6 @@ class Account:
         self._configkeys = self.get_config("sys.config_keys").split()
         hook = hookspec.Global._get_plugin_manager().hook
         hook.dc_account_init(account=self)
-
-    def open(self, passphrase: Optional[str] = None) -> bool:
-        """Open the account's database with the given passphrase.
-        This can only be used on a closed account. If the account is new, this
-        operation sets the database passphrase. For existing databases the passphrase
-        should be the one used to encrypt the database the first time.
-
-        :returns: True if the database is opened with this passphrase, False if the
-                  passphrase is incorrect or an error occurred.
-        """
-        return bool(lib.dc_context_open(self._dc_context, as_dc_charpointer(passphrase)))
 
     def disable_logging(self) -> None:
         """disable logging."""
@@ -223,13 +210,6 @@ class Account:
         :returns: True if account is configured.
         """
         return bool(lib.dc_is_configured(self._dc_context))
-
-    def is_open(self) -> bool:
-        """Determine if account is open.
-
-        :returns True if account is open.
-        """
-        return bool(lib.dc_context_is_open(self._dc_context))
 
     def set_avatar(self, img_path: Optional[str]) -> None:
         """Set self avatar.

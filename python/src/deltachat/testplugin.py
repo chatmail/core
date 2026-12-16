@@ -332,10 +332,10 @@ class ACFactory:
 
         return configdict
 
-    def get_unconfigured_account(self, closed=False) -> Account:
+    def get_unconfigured_account(self) -> Account:
         logid = f"ac{len(self._accounts) + 1}"
         path = self.tmpdir.mkdir(logid).join("dc.db")
-        ac = Account(path.strpath, logging=self._logging, closed=closed)
+        ac = Account(path.strpath, logging=self._logging)
         ac._logid = logid  # later instantiated FFIEventLogger needs this
         ac._evtracker = ac.add_account_plugin(FFIEventTracker(ac))
         if self.pytestconfig.getoption("--debug-setup"):
@@ -362,11 +362,9 @@ class ACFactory:
                 return True
             print("WARN: could not use preconfigured keys")
 
-    def get_pseudo_configured_account(self, passphrase: Optional[str] = None) -> Account:
+    def get_pseudo_configured_account(self) -> Account:
         # do a pseudo-configured account
-        ac = self.get_unconfigured_account(closed=bool(passphrase))
-        if passphrase:
-            ac.open(passphrase)
+        ac = self.get_unconfigured_account()
         acname = ac._logid
         addr = f"{acname}@offline.org"
         lib.dc_add_pseudo_transport(ac._dc_context, as_dc_charpointer(addr))

@@ -487,13 +487,13 @@ class Account:
         """Wait for reaction change event."""
         return self.wait_for_event(EventType.REACTIONS_CHANGED)
 
-    def export_backup(self, path, passphrase: str = "") -> None:
+    def export_backup(self, path) -> None:
         """Export backup."""
-        self._rpc.export_backup(self.id, str(path), passphrase)
+        self._rpc.export_backup(self.id, str(path))
 
-    def import_backup(self, path, passphrase: str = "") -> None:
+    def import_backup(self, path) -> None:
         """Import backup."""
-        self._rpc.import_backup(self.id, str(path), passphrase)
+        self._rpc.import_backup(self.id, str(path))
 
     def ice_servers(self) -> list:
         """Return ICE servers for WebRTC configuration."""

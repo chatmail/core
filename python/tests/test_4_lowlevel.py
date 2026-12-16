@@ -79,7 +79,7 @@ def test_wrong_db(tmp_path):
     p.write_bytes(b"x123" * 10)
 
     context = lib.dc_context_new(ffi.NULL, str(p).encode("ascii"), ffi.NULL)
-    assert not lib.dc_context_is_open(context)
+    assert context == ffi.NULL
 
 
 def test_empty_blobdir(tmp_path):
