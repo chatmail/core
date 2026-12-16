@@ -22,7 +22,7 @@ use crate::mimeparser::MimeMessage;
 use crate::receive_imf::receive_imf;
 use crate::test_utils::{self, SentMessage, receive_encrypted_imf};
 use crate::test_utils::{TestContext, TestContextManager, get_chat_msg};
-use crate::tools::SystemTime;
+use crate::tools::{SystemTime, validate_id};
 
 fn render_email_address(display_name: &str, addr: &str) -> String {
     let mut output = Vec::<u8>::new();
@@ -724,7 +724,11 @@ async fn test_protected_headers_directive() -> Result<()> {
     let mut payload = str::from_utf8(&mime.decoded_data)?.splitn(2, "\r\n\r\n");
     let part = payload.next().unwrap();
     assert_eq!(
-        part.match_indices("multipart/mixed; protected-headers=\"v1\"")
+        part.match_indices("Content-Type: multipart/mixed").count(),
+        1
+    );
+    assert_eq!(
+        part.match_indices("protected-headers=\"v1\"; hp=\"cipher\"")
             .count(),
         1
     );
@@ -975,6 +979,9 @@ async fn normalized_payload(sent: SentMessage<'_>) -> String {
         .and_then(|(_, rest)| rest.split_once('"'))
         .map(|(b, _)| b)
     {
+        // We generate boundaries using create_id().
+        assert!(validate_id(boundary));
+        assert_eq!(boundary.len(), 24);
         payload = payload.replace(boundary, "BOUNDARY");
     }
 
