@@ -3,7 +3,6 @@ use crate::chat;
 use crate::chat::Chat;
 use crate::chat::ChatId;
 use crate::config::Config;
-use crate::constants;
 use crate::constants::Chattype;
 use crate::contact::Contact;
 use crate::contact::ContactId;
@@ -113,13 +112,6 @@ async fn test_key_contacts_migration_autocrypt() -> Result<()> {
         pgp_bob.public_key(&t).await?.unwrap().dc_fingerprint()
     );
 
-    // Hidden address-contact can't be looked up by name.
-    assert!(
-        Contact::get_all(&t, constants::DC_GCL_ADDRESS, Some("bob"))
-            .await?
-            .is_empty()
-    );
-
     let bob_chat_contacts = chat::get_chat_contacts(&t, ChatId::new(10)).await?;
     assert_eq!(tools::single_value(bob_chat_contacts).unwrap(), pgp_bob_id);
 
@@ -141,9 +133,13 @@ async fn test_key_contacts_migration_email1() -> Result<()> {
     )?)).await?;
     t.sql.run_migrations(&t).await?;
 
-    let email_bob_id = *Contact::get_all(&t, constants::DC_GCL_ADDRESS, Some("bob@example.net"))
+    let email_bob_id: ContactId = t
+        .sql
+        .query_get_value(
+            "SELECT id FROM contacts WHERE addr='bob@example.net' AND fingerprint=''",
+            (),
+        )
         .await?
-        .first()
         .unwrap();
     let email_bob = Contact::get_by_id(&t, email_bob_id).await?;
     assert_eq!(email_bob.is_key_contact(), false);
@@ -175,9 +171,13 @@ async fn test_key_contacts_migration_email2() -> Result<()> {
     assert_eq!(pgp_bob.is_key_contact(), true);
     assert_eq!(pgp_bob.origin, Origin::Hidden);
 
-    let email_bob_id = *Contact::get_all(&t, constants::DC_GCL_ADDRESS, Some("bob@example.net"))
+    let email_bob_id: ContactId = t
+        .sql
+        .query_get_value(
+            "SELECT id FROM contacts WHERE addr='bob@example.net' AND fingerprint=''",
+            (),
+        )
         .await?
-        .first()
         .unwrap();
     let email_bob = Contact::get_by_id(&t, email_bob_id).await?;
     assert_eq!(email_bob.is_key_contact(), false);
@@ -207,13 +207,6 @@ async fn test_key_contacts_migration_verified() -> Result<()> {
     )?)).await?;
 
     t.sql.run_migrations(&t).await?;
-
-    // Hidden address-contact can't be looked up by name.
-    assert!(
-        Contact::get_all(&t, constants::DC_GCL_ADDRESS, Some("bob"))
-            .await?
-            .is_empty()
-    );
 
     let mut bob_chat_contacts = chat::get_chat_contacts(&t, ChatId::new(10)).await?;
     assert_eq!(bob_chat_contacts.len(), 2);
@@ -405,5 +398,29 @@ async fn test_unencrypted_chats_migration_device_msg() -> Result<()> {
                 .await?
         );
     }
+    Ok(())
+}
+
+/// By downgrading, receiving a mailinglist message, and upgrading again,
+/// a user might have a chattype mailinglist=140 in the database.
+/// Loading the chat must not fail.
+///
+/// When DCBACKUP_VERSION is increased to more then 5, it can be removed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_mailinglist_becomes_group() -> Result<()> {
+    let t = TestContext::new_alice().await;
+    let row_id = t
+        .sql
+        .insert(
+            "INSERT INTO chats (type, name, grpid) VALUES (140, 'List', 'list@example.org')",
+            (),
+        )
+        .await?;
+    let chat_id = ChatId::new(u32::try_from(row_id)?);
+    assert!(Chat::load_from_db(&t, chat_id).await.is_err());
+
+    t.sql.run_migrations(&t).await?;
+    let chat = Chat::load_from_db(&t, chat_id).await?;
+    assert_eq!(chat.get_type(), Chattype::Group);
     Ok(())
 }

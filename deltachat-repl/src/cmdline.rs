@@ -627,8 +627,6 @@ pub async fn cmdline(context: Context, line: &str, chat_id: &mut ChatId) -> Resu
             } else if sel_chat.get_type() == Chattype::Single && !members.is_empty() {
                 let contact = Contact::get_by_id(&context, members[0]).await?;
                 contact.get_addr().to_string()
-            } else if sel_chat.get_type() == Chattype::Mailinglist && !members.is_empty() {
-                "mailinglist".to_string()
             } else {
                 format!("{} member(s)", members.len())
             };
@@ -1073,19 +1071,6 @@ pub async fn cmdline(context: Context, line: &str, chat_id: &mut ChatId) -> Resu
             let contacts = Contact::get_all(&context, DC_GCL_ADD_SELF, Some(arg1)).await?;
             log_contactlist(&context, &contacts).await?;
             println!("{} key contacts.", contacts.len());
-            let addrcontacts = Contact::get_all(&context, DC_GCL_ADDRESS, Some(arg1)).await?;
-            log_contactlist(&context, &addrcontacts).await?;
-            println!("{} address contacts.", addrcontacts.len());
-        }
-        "addcontact" => {
-            ensure!(!arg1.is_empty(), "Arguments [<name>] <addr> expected.");
-
-            if !arg2.is_empty() {
-                let book = format!("{arg1}\n{arg2}");
-                Contact::add_address_book(&context, &book).await?;
-            } else {
-                Contact::create(&context, "", arg1).await?;
-            }
         }
         "contactinfo" => {
             ensure!(!arg1.is_empty(), "Argument <contact-id> missing.");

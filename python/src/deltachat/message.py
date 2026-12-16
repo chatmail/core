@@ -166,10 +166,6 @@ class Message:
         """return True if this message is a system/info message."""
         return bool(lib.dc_msg_is_info(self._dc_msg))
 
-    def is_encrypted(self):
-        """return True if this message was encrypted."""
-        return bool(lib.dc_msg_get_showpadlock(self._dc_msg))
-
     def is_bot(self):
         """return True if this message is submitted automatically."""
         return bool(lib.dc_msg_is_bot(self._dc_msg))

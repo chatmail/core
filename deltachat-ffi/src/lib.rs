@@ -2083,23 +2083,6 @@ pub unsafe extern "C" fn dc_create_contact(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_add_address_book(
-    context: *mut dc_context_t,
-    addr_book: *const libc::c_char,
-) -> libc::c_int {
-    if context.is_null() || addr_book.is_null() {
-        eprintln!("ignoring careless call to dc_add_address_book()");
-        return 0;
-    }
-    let ctx = unsafe { &*context };
-
-    match block_on(Contact::add_address_book(ctx, &to_string_lossy(addr_book))) {
-        Ok(cnt) => cnt as libc::c_int,
-        Err(_) => 0,
-    }
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn dc_make_vcard(
     context: *mut dc_context_t,
     contact_id: u32,
@@ -2876,20 +2859,6 @@ pub unsafe extern "C" fn dc_chat_get_name(chat: *mut dc_chat_t) -> *mut libc::c_
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_chat_get_mailinglist_addr(chat: *mut dc_chat_t) -> *mut libc::c_char {
-    if chat.is_null() {
-        eprintln!("ignoring careless call to dc_chat_get_mailinglist_addr()");
-        return "".strdup();
-    }
-    let ffi_chat = unsafe { &*chat };
-    ffi_chat
-        .chat
-        .get_mailinglist_addr()
-        .unwrap_or_default()
-        .strdup()
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn dc_chat_get_profile_image(chat: *mut dc_chat_t) -> *mut libc::c_char {
     if chat.is_null() {
         eprintln!("ignoring careless call to dc_chat_get_profile_image()");
@@ -2984,18 +2953,6 @@ pub unsafe extern "C" fn dc_chat_can_send(chat: *mut dc_chat_t) -> libc::c_int {
         .context("can_send failed")
         .log_err(&ffi_chat.context)
         .unwrap_or_default() as libc::c_int
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_chat_is_encrypted(chat: *mut dc_chat_t) -> libc::c_int {
-    if chat.is_null() {
-        eprintln!("ignoring careless call to dc_chat_is_encrypted()");
-        return 0;
-    }
-    let ffi_chat = unsafe { &*chat };
-
-    block_on(ffi_chat.chat.is_encrypted(&ffi_chat.context))
-        .unwrap_or_log_default(&ffi_chat.context, "Failed dc_chat_is_encrypted") as libc::c_int
 }
 
 #[unsafe(no_mangle)]
@@ -3383,16 +3340,6 @@ pub unsafe extern "C" fn dc_msg_get_duration(msg: *mut dc_msg_t) -> libc::c_int 
     }
     let ffi_msg = unsafe { &*msg };
     ffi_msg.message.get_duration()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_msg_get_showpadlock(msg: *mut dc_msg_t) -> libc::c_int {
-    if msg.is_null() {
-        eprintln!("ignoring careless call to dc_msg_get_showpadlock()");
-        return 0;
-    }
-    let ffi_msg = unsafe { &*msg };
-    ffi_msg.message.get_showpadlock() as libc::c_int
 }
 
 #[unsafe(no_mangle)]
@@ -4030,15 +3977,6 @@ pub unsafe extern "C" fn dc_contact_is_bot(contact: *mut dc_contact_t) -> libc::
         return 0;
     }
     unsafe { (*contact).contact.is_bot() as libc::c_int }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_contact_is_key_contact(contact: *mut dc_contact_t) -> libc::c_int {
-    if contact.is_null() {
-        eprintln!("ignoring careless call to dc_contact_is_key_contact()");
-        return 0;
-    }
-    unsafe { (*contact).contact.is_key_contact() as libc::c_int }
 }
 
 // dc_lot_t

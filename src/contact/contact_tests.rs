@@ -47,16 +47,6 @@ fn test_normalize_addr() {
     assert_eq!(addr_normalize("John@Doe.com"), "john@doe.com");
 }
 
-#[test]
-fn test_split_address_book() {
-    let book = "Name one\nAddress one\nName two\nAddress two\nrest name";
-    let list = split_address_book(book);
-    assert_eq!(
-        list,
-        vec![("Name one", "Address one"), ("Name two", "Address two")]
-    )
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_get_contacts() -> Result<()> {
     let mut tcm = TestContextManager::new();
@@ -72,8 +62,8 @@ async fn test_get_contacts() -> Result<()> {
     let contacts = Contact::get_all(&context.ctx, 0, Some("MyNameIsΔ")).await?;
     assert_eq!(contacts.len(), 0);
 
-    let claire_id = Contact::create(&context, "Δ-someone", "claire@example.org").await?;
-    let dave_id = Contact::create(&context, "", "dave@example.org").await?;
+    Contact::create(&context, "Δ-someone", "claire@example.org").await?;
+    Contact::create(&context, "", "dave@example.org").await?;
 
     let id = context.add_or_lookup_contact_id(&alice).await;
     assert_ne!(id, ContactId::UNDEFINED);
@@ -128,21 +118,6 @@ async fn test_get_contacts() -> Result<()> {
             _ => assert_eq!(contacts, vec![id, ContactId::SELF]),
         }
     }
-
-    // Search address-contacts by display name.
-    let contacts = Contact::get_all(&context, constants::DC_GCL_ADDRESS, Some("Δ-someone")).await?;
-    assert_eq!(contacts, vec![claire_id]);
-
-    // Get all address-contacts. Newer contacts go first.
-    let contacts = Contact::get_all(&context, constants::DC_GCL_ADDRESS, None).await?;
-    assert_eq!(contacts, vec![dave_id, claire_id]);
-    let contacts = Contact::get_all(
-        &context,
-        constants::DC_GCL_ADDRESS | constants::DC_GCL_ADD_SELF,
-        None,
-    )
-    .await?;
-    assert_eq!(contacts, vec![dave_id, claire_id, ContactId::SELF]);
 
     // Reset the user-provided name for Alice.
     id.set_name(&context, "").await?;
@@ -225,24 +200,28 @@ async fn test_is_self_addr() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_add_or_lookup() {
-    // add some contacts, this also tests add_address_book()
     let t = TestContext::new_alice().await;
-    let book = concat!(
-        "  Name one  \n one@eins.org \n",
-        "Name two\ntwo@deux.net\n",
-        "Invalid\n+1234567890\n", // invalid, should be ignored
-        "\nthree@drei.sam\n",
-        "Name two\ntwo@deux.net\n", // should not be added again
-        "\nWonderland, Alice <alice@w.de>\n",
-    );
-    assert_eq!(Contact::add_address_book(&t, book).await.unwrap(), 4);
-    t.assert_warn(r#"invalid address "+1234567890""#).await;
+    const FPR_ONE: &str = "1111";
+    const FPR_TWO: &str = "2222";
+    const FPR_THREE: &str = "3333";
+    const FPR_ALICE: &str = "4444";
+    for (name, addr, fingerprint) in [
+        ("Name one", "one@eins.org", FPR_ONE),
+        ("Name two", "two@deux.net", FPR_TWO),
+        ("", "three@drei.sam", FPR_THREE),
+        ("Wonderland, Alice", "alice@w.de", FPR_ALICE),
+    ] {
+        Contact::add_or_lookup_ext(&t, name, addr, fingerprint, Origin::AddressBook)
+            .await
+            .unwrap();
+    }
 
     // check first added contact, this modifies authname because it is empty
-    let (contact_id, sth_modified) = Contact::add_or_lookup(
+    let (contact_id, sth_modified) = Contact::add_or_lookup_ext(
         &t,
         "bla foo",
         &ContactAddress::new("one@eins.org").unwrap(),
+        FPR_ONE,
         Origin::IncomingUnknownTo,
     )
     .await
@@ -257,10 +236,11 @@ async fn test_add_or_lookup() {
     assert_eq!(contact.get_addr(), "one@eins.org");
 
     // modify first added contact
-    let (contact_id_test, sth_modified) = Contact::add_or_lookup(
+    let (contact_id_test, sth_modified) = Contact::add_or_lookup_ext(
         &t,
         "Real one",
         &ContactAddress::new(" one@eins.org  ").unwrap(),
+        FPR_ONE,
         Origin::ManuallyCreated,
     )
     .await
@@ -273,10 +253,11 @@ async fn test_add_or_lookup() {
     assert!(!contact.is_blocked());
 
     // check third added contact (contact without name)
-    let (contact_id, sth_modified) = Contact::add_or_lookup(
+    let (contact_id, sth_modified) = Contact::add_or_lookup_ext(
         &t,
         "",
         &ContactAddress::new("three@drei.sam").unwrap(),
+        FPR_THREE,
         Origin::IncomingUnknownTo,
     )
     .await
@@ -289,10 +270,11 @@ async fn test_add_or_lookup() {
     assert_eq!(contact.get_addr(), "three@drei.sam");
 
     // add name to third contact from incoming message (this becomes authorized name)
-    let (contact_id_test, sth_modified) = Contact::add_or_lookup(
+    let (contact_id_test, sth_modified) = Contact::add_or_lookup_ext(
         &t,
         "m. serious",
         &ContactAddress::new("three@drei.sam").unwrap(),
+        FPR_THREE,
         Origin::IncomingUnknownFrom,
     )
     .await
@@ -303,10 +285,11 @@ async fn test_add_or_lookup() {
     assert!(!contact.is_blocked());
 
     // manually edit name of third contact (does not changed authorized name)
-    let (contact_id_test, sth_modified) = Contact::add_or_lookup(
+    let (contact_id_test, sth_modified) = Contact::add_or_lookup_ext(
         &t,
         "schnucki",
         &ContactAddress::new("three@drei.sam").unwrap(),
+        FPR_THREE,
         Origin::ManuallyCreated,
     )
     .await
@@ -318,10 +301,11 @@ async fn test_add_or_lookup() {
     assert!(!contact.is_blocked());
 
     // Fourth contact:
-    let (contact_id, sth_modified) = Contact::add_or_lookup(
+    let (contact_id, sth_modified) = Contact::add_or_lookup_ext(
         &t,
         "",
         &ContactAddress::new("alice@w.de").unwrap(),
+        FPR_ALICE,
         Origin::IncomingUnknownTo,
     )
     .await

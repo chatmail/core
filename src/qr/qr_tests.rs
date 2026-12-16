@@ -119,96 +119,23 @@ async fn test_decode_text() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_decode_vcard() -> Result<()> {
+async fn test_decode_email_address_schemes() -> Result<()> {
     let ctx = TestContext::new().await;
 
-    let qr = check_qr(
-        &ctx.ctx,
+    for qr in [
         "BEGIN:VCARD\nVERSION:3.0\nN:Last;First\nEMAIL;TYPE=INTERNET:stress@test.local\nEND:VCARD",
-    )
-    .await?;
-
-    if let Qr::Addr { contact_id, draft } = qr {
-        let contact = Contact::get_by_id(&ctx.ctx, contact_id).await?;
-        assert_eq!(contact.get_addr(), "stress@test.local");
-        assert_eq!(contact.get_name(), "First Last");
-        assert_eq!(contact.get_authname(), "");
-        assert_eq!(contact.get_display_name(), "First Last");
-        assert!(draft.is_none());
-    } else {
-        bail!("Wrong QR code type");
-    }
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_decode_matmsg() -> Result<()> {
-    let ctx = TestContext::new().await;
-
-    let qr = check_qr(
-        &ctx.ctx,
         "MATMSG:TO:\n\nstress@test.local ; \n\nSUB:\n\nSubject here\n\nBODY:\n\nhelloworld\n;;",
-    )
-    .await?;
-
-    if let Qr::Addr { contact_id, draft } = qr {
-        let contact = Contact::get_by_id(&ctx.ctx, contact_id).await?;
-        assert_eq!(contact.get_addr(), "stress@test.local");
-        assert!(draft.is_none());
-    } else {
-        bail!("Wrong QR code type");
-    }
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_decode_mailto() -> Result<()> {
-    let ctx = TestContext::new().await;
-
-    let qr = check_qr(
-        &ctx.ctx,
         "mailto:stress@test.local?subject=hello&body=beautiful+world",
-    )
-    .await?;
-    if let Qr::Addr { contact_id, draft } = qr {
-        let contact = Contact::get_by_id(&ctx.ctx, contact_id).await?;
-        assert_eq!(contact.get_addr(), "stress@test.local");
-        assert_eq!(draft.unwrap(), "hello\nbeautiful world");
-    } else {
-        bail!("Wrong QR code type");
+        "SMTP:stress@test.local:subjecthello:bodyworld",
+    ] {
+        assert_eq!(
+            check_qr(&ctx, qr).await?,
+            Qr::Url {
+                url: qr.to_string()
+            }
+        );
     }
-
-    let res = check_qr(&ctx.ctx, "mailto:no-questionmark@example.org").await?;
-    if let Qr::Addr { contact_id, draft } = res {
-        let contact = Contact::get_by_id(&ctx.ctx, contact_id).await?;
-        assert_eq!(contact.get_addr(), "no-questionmark@example.org");
-        assert!(draft.is_none());
-    } else {
-        bail!("Wrong QR code type");
-    }
-
-    let res = check_qr(&ctx.ctx, "mailto:no-addr").await;
-    assert!(res.is_err());
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_decode_smtp() -> Result<()> {
-    let ctx = TestContext::new().await;
-
-    if let Qr::Addr { contact_id, draft } =
-        check_qr(&ctx.ctx, "SMTP:stress@test.local:subjecthello:bodyworld").await?
-    {
-        let contact = Contact::get_by_id(&ctx.ctx, contact_id).await?;
-        assert_eq!(contact.get_addr(), "stress@test.local");
-        assert!(draft.is_none());
-    } else {
-        bail!("Wrong QR code type");
-    }
-
+    assert_eq!(Contact::get_all(&ctx, 0, None).await?.len(), 0);
     Ok(())
 }
 
@@ -386,38 +313,13 @@ async fn test_decode_openpgp_fingerprint() -> Result<()> {
     let alice = &tcm.alice().await;
 
     let alice_contact = bob.add_or_lookup_contact(alice).await;
-    let alice_contact_id = alice_contact.id;
-
-    // OPENPGP4FPR may have an address,
-    // but it is not used anymore since key contacts are introduced.
-    // We lookup the contact only by fingerprint and ignore the address.
     assert!(
         check_qr(
             bob,
-            "OPENPGP4FPR:1234567890123456789012345678901234567890#a=alice@example.org",
-        )
-        .await
-        .is_err()
-    );
-
-    let qr = check_qr(
-        bob,
-        &format!(
-            "OPENPGP4FPR:{}#a=alice@example.org",
-            alice_contact.fingerprint().unwrap().hex()
-        ),
-    )
-    .await?;
-    if let Qr::FprOk { contact_id, .. } = qr {
-        assert_eq!(contact_id, alice_contact_id);
-    } else {
-        bail!("Wrong QR code type");
-    }
-
-    assert!(
-        check_qr(
-            bob,
-            "OPENPGP4FPR:1234567890123456789012345678901234567890#a=bob@example.org",
+            &format!(
+                "OPENPGP4FPR:{}#a=alice@example.org",
+                alice_contact.fingerprint().unwrap().hex()
+            ),
         )
         .await
         .is_err()
