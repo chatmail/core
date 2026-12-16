@@ -9,7 +9,6 @@ use crate::chat::{
 };
 use crate::chatlist::Chatlist;
 use crate::contact;
-use crate::imex::{ImexMode, imex};
 use crate::key;
 use crate::mimefactory::{self};
 use crate::securejoin::get_securejoin_qr;
@@ -1983,40 +1982,22 @@ async fn test_outgoing_msg_forgery_known_key() -> Result<()> {
 
 async fn test_outgoing_msg_forgery_ext(known_key: bool) -> Result<()> {
     let mut tcm = TestContextManager::new();
-    let export_dir = tempfile::tempdir().unwrap();
     let alice = &tcm.alice().await;
     let fiona = &tcm.fiona().await;
 
     let alice_addr = &alice.get_primary_self_addr().await?;
-    imex(alice, ImexMode::ExportSelfKeys, export_dir.path(), None).await?;
     // We need Bob only to encrypt the forged message to Alice's key, actually Bob doesn't
     // participate in the scenario.
     let bob = &tcm.unconfigured().await;
     bob.configure_addr("bob@example.net").await;
-    imex(bob, ImexMode::ImportSelfKeys, export_dir.path(), None).await?;
-    bob.assert_warn("Failed to import secret key").await;
+    key::store_self_keypair(bob, alice_keypair()).await?;
     let malice = &tcm.unconfigured().await;
     malice.configure_addr(alice_addr).await;
 
     if known_key {
         // Malice signs with Fiona's key, which Alice already knows.
         tcm.send_recv_accept(fiona, alice, "hi from fiona").await;
-        let fiona_export_dir = tempfile::tempdir().unwrap();
-        imex(
-            fiona,
-            ImexMode::ExportSelfKeys,
-            fiona_export_dir.path(),
-            None,
-        )
-        .await?;
-        imex(
-            malice,
-            ImexMode::ImportSelfKeys,
-            fiona_export_dir.path(),
-            None,
-        )
-        .await?;
-        malice.assert_warn("Failed to import secret key").await;
+        key::store_self_keypair(malice, test_utils::fiona_keypair()).await?;
     }
 
     let malice_chat_id = tcm

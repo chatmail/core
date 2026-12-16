@@ -252,8 +252,6 @@ pub async fn cmdline(context: Context, line: &str, chat_id: &mut ChatId) -> Resu
                  import-backup <backup-file>\n\
                  send-backup\n\
                  receive-backup <qr>\n\
-                 export-keys\n\
-                 import-keys <key-file>\n\
                  poke [<eml-file>|<folder>|<addr> <key-file>]\n\
                  stop\n\
                  ============================================="
@@ -433,15 +431,6 @@ pub async fn cmdline(context: Context, line: &str, chat_id: &mut ChatId) -> Resu
             ensure!(!arg1.is_empty(), "Argument <qr> is missing.");
             let qr = check_qr(&context, arg1).await?;
             deltachat::imex::get_backup(&context, qr).await?;
-        }
-        "export-keys" => {
-            let dir = dirs::home_dir().unwrap_or_default();
-            imex(&context, ImexMode::ExportSelfKeys, dir.as_ref(), None).await?;
-            println!("Exported to {}.", dir.to_string_lossy());
-        }
-        "import-keys" => {
-            ensure!(!arg1.is_empty(), "Argument <key-file> missing.");
-            imex(&context, ImexMode::ImportSelfKeys, arg1.as_ref(), None).await?;
         }
         "poke" => {
             ensure!(poke_spec(&context, Some(arg1)).await, "Poke failed");

@@ -499,13 +499,6 @@ class Account:
         msg_ids = [msg.id for msg in messages]
         lib.dc_delete_msgs(self._dc_context, msg_ids, len(msg_ids))
 
-    def export_self_keys(self, path):
-        """export public and private keys to the specified directory.
-
-        Note that the account does not have to be started.
-        """
-        return self._export(path, imex_cmd=const.DC_IMEX_EXPORT_SELF_KEYS)
-
     def export_all(self, path: str, passphrase: Optional[str] = None) -> str:
         """Export a backup of all database state (chats, contacts, keys, media, ...).
 
@@ -525,15 +518,6 @@ class Account:
         with self.temp_plugin(ImexTracker()) as imex_tracker:
             self.imex(path, imex_cmd, passphrase)
             return imex_tracker.wait_finish()
-
-    def import_self_keys(self, path):
-        """Import private keys found in the `path` directory.
-        The last imported key is made the default keys unless its name
-        contains the string legacy. Public keys are not imported.
-
-        Note that the account does not have to be started.
-        """
-        self._import(path, imex_cmd=const.DC_IMEX_IMPORT_SELF_KEYS)
 
     def import_all(self, path: str, passphrase: Optional[str] = None) -> None:
         """Import Delta Chat state from the specified backup file.

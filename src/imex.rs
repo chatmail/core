@@ -18,19 +18,15 @@ use crate::chat::delete_and_reset_all_device_msgs;
 use crate::config::Config;
 use crate::context::Context;
 use crate::events::EventType;
-use crate::key::{self, DcKey, SignedSecretKey, self_fingerprint};
+use crate::key::{self, self_fingerprint};
 use crate::log::{LogExt, warn};
 use crate::pgp::{autocrypt2, pgp_time};
 use crate::qr::DCBACKUP_VERSION;
 use crate::sql;
-use crate::tools::{
-    TempPathGuard, create_folder, delete_file, get_filesuffix_lc, read_file, time, usize_to_u64,
-    write_file,
-};
+use crate::tools::{TempPathGuard, create_folder, time, usize_to_u64};
 
 mod transfer;
 
-use ::pgp::types::KeyDetails;
 pub(crate) use transfer::maybe_readd_backup_transfer_msg;
 pub use transfer::{BackupProvider, get_backup};
 
@@ -42,18 +38,6 @@ pub(crate) const BLOBS_BACKUP_NAME: &str = "blobs_backup";
 #[derive(Debug, Display, Copy, Clone, PartialEq, Eq, FromPrimitive, ToPrimitive)]
 #[repr(u32)]
 pub enum ImexMode {
-    /// Export all private keys and all public keys of the user to the
-    /// directory given as `path`. The default key is written to the files
-    /// `{public,private}-key-<addr>-default-<fingerprint>.asc`, if there are more keys, they are
-    /// written to files as `{public,private}-key-<addr>-<id>-<fingerprint>.asc`.
-    ExportSelfKeys = 1,
-
-    /// Import private keys found in `path` if it is a directory, otherwise import a private key
-    /// from `path`.
-    /// The last imported key is made the default keys unless its name contains the string `legacy`.
-    /// Public keys are not imported.
-    ImportSelfKeys = 2,
-
     /// Export a backup to the directory given as `path` with the given `passphrase`.
     /// The backup contains all contacts, chats, images and other data and device independent settings.
     /// The backup does not contain device dependent settings as ringtones or LED notification settings.
@@ -139,22 +123,6 @@ pub async fn has_backup(_context: &Context, dir_name: &Path) -> Result<String> {
     }
 }
 
-async fn set_self_key(context: &Context, armored: &str) -> Result<()> {
-    let secret_key = SignedSecretKey::from_asc(armored)?;
-    let new_secret_key = key::store_self_keypair(context, secret_key.clone()).await?;
-    ensure!(
-        new_secret_key == secret_key,
-        "Failed to import key because we already have a key"
-    );
-
-    info!(
-        context,
-        "Stored self key: {:?}.",
-        secret_key.public_key().fingerprint()
-    );
-    Ok(())
-}
-
 async fn imex_inner(
     context: &Context,
     what: ImexMode,
@@ -165,15 +133,15 @@ async fn imex_inner(
         context,
         "{} path: {}",
         match what {
-            ImexMode::ExportSelfKeys | ImexMode::ExportBackup => "Export",
-            ImexMode::ImportSelfKeys | ImexMode::ImportBackup => "Import",
+            ImexMode::ExportBackup => "Export",
+            ImexMode::ImportBackup => "Import",
         },
         path.display()
     );
     ensure!(context.sql.is_open().await, "Database not opened.");
     context.emit_event(EventType::ImexProgress(1));
 
-    if what == ImexMode::ExportBackup || what == ImexMode::ExportSelfKeys {
+    if what == ImexMode::ExportBackup {
         // before we export anything, make sure the private key exists
         key::ensure_secret_key_exists(context)
             .await
@@ -183,9 +151,6 @@ async fn imex_inner(
     }
 
     match what {
-        ImexMode::ExportSelfKeys => export_self_keys(context, path).await,
-        ImexMode::ImportSelfKeys => import_self_keys(context, path).await,
-
         ImexMode::ExportBackup => {
             export_backup(context, path, passphrase.unwrap_or_default()).await
         }
@@ -592,154 +557,6 @@ where
     Ok(())
 }
 
-/// Imports secret key from a file.
-async fn import_secret_key(context: &Context, path: &Path) -> Result<()> {
-    let buf = read_file(context, path).await?;
-    let armored = std::string::String::from_utf8_lossy(&buf);
-    set_self_key(context, &armored).await?;
-    Ok(())
-}
-
-/// Imports secret keys from the provided file or directory.
-///
-/// If provided path is a file, ASCII-armored secret key is read from the file
-/// and set as the default key.
-///
-/// If provided path is a directory, all files with .asc extension
-/// containing secret keys are imported and the last successfully
-/// imported which does not contain "legacy" in its filename
-/// is set as the default.
-#[expect(clippy::arithmetic_side_effects)]
-async fn import_self_keys(context: &Context, path: &Path) -> Result<()> {
-    let attr = tokio::fs::metadata(path).await?;
-
-    if attr.is_file() {
-        info!(
-            context,
-            "Importing secret key from {} as the default key.",
-            path.display()
-        );
-        import_secret_key(context, path).await?;
-        return Ok(());
-    }
-
-    let mut imported_cnt = 0;
-
-    let mut dir_handle = tokio::fs::read_dir(&path).await?;
-    while let Ok(Some(entry)) = dir_handle.next_entry().await {
-        let entry_fn = entry.file_name();
-        let name_f = entry_fn.to_string_lossy();
-        let path_plus_name = path.join(&entry_fn);
-        if let Some(suffix) = get_filesuffix_lc(&name_f) {
-            if suffix != "asc" {
-                continue;
-            }
-        } else {
-            continue;
-        };
-        info!(
-            context,
-            "Considering key file: {}.",
-            path_plus_name.display()
-        );
-
-        if let Err(err) = import_secret_key(context, &path_plus_name).await {
-            warn!(
-                context,
-                "Failed to import secret key from {}: {:#}.",
-                path_plus_name.display(),
-                err
-            );
-            continue;
-        }
-
-        imported_cnt += 1;
-    }
-    ensure!(
-        imported_cnt > 0,
-        "No private keys found in {}.",
-        path.display()
-    );
-    Ok(())
-}
-
-#[expect(clippy::arithmetic_side_effects)]
-async fn export_self_keys(context: &Context, dir: &Path) -> Result<()> {
-    let mut export_errors = 0;
-
-    let keys = context
-        .sql
-        .query_map_vec(
-            "SELECT id, private_key, id=(SELECT value FROM config WHERE keyname='key_id') FROM keypairs;",
-            (),
-            |row| {
-                let id = row.get(0)?;
-                let private_key_blob: Vec<u8> = row.get(1)?;
-                let private_key = SignedSecretKey::from_slice(&private_key_blob);
-                let is_default: i32 = row.get(2)?;
-
-                Ok((id, private_key, is_default))
-            },
-        )
-        .await?;
-    for (id, private_key, is_default) in keys {
-        let id = (is_default == 0).then_some(id);
-
-        let Ok(private_key) = private_key else {
-            export_errors += 1;
-            continue;
-        };
-
-        if let Err(err) = export_key_to_asc_file(context, dir, id, &private_key).await {
-            error!(context, "Failed to export private key: {:#}.", err);
-            export_errors += 1;
-        }
-
-        let public_key = private_key.to_public_key();
-
-        if let Err(err) = export_key_to_asc_file(context, dir, id, &public_key).await {
-            error!(context, "Failed to export public key: {:#}.", err);
-            export_errors += 1;
-        }
-    }
-
-    ensure!(export_errors == 0, "errors while exporting keys");
-    Ok(())
-}
-
-/// Returns the exported key file name inside `dir`.
-async fn export_key_to_asc_file<T>(
-    context: &Context,
-    dir: &Path,
-    id: Option<i64>,
-    key: &T,
-) -> Result<String>
-where
-    T: DcKey,
-{
-    let file_name = {
-        let kind = match T::is_private() {
-            false => "public",
-            true => "private",
-        };
-        let id = id.map_or("default".into(), |i| i.to_string());
-        let fp = key.dc_fingerprint().hex();
-        format!("{kind}-key-{id}-{fp}.asc")
-    };
-    let path = dir.join(&file_name);
-    info!(context, "Exporting key to {}.", path.display());
-
-    // Delete the file if it already exists.
-    delete_file(context, &path).await.ok();
-
-    let content = key.to_asc().into_bytes();
-    write_file(context, &path, &content)
-        .await
-        .with_context(|| format!("cannot write key to {}", path.display()))?;
-    context.emit_event(EventType::ImexFileWritten(path));
-    Ok(file_name)
-}
-
 /// Exports the database to *dest*, encrypted using *passphrase*.
 ///
 /// The directory of *dest* must already exist, if *dest* itself exists it will be
@@ -804,121 +621,7 @@ mod tests {
 
     use super::*;
     use crate::config::Config;
-    use crate::test_utils::{TestContext, TestContextManager, alice_keypair};
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_export_public_key_to_asc_file() {
-        let context = TestContext::new().await;
-        let key = alice_keypair().to_public_key();
-        let blobdir = Path::new("$BLOBDIR");
-        let filename = export_key_to_asc_file(&context.ctx, blobdir, None, &key)
-            .await
-            .unwrap();
-        assert!(filename.starts_with("public-key-default-"));
-        assert!(filename.ends_with(".asc"));
-        let blobdir = context.ctx.get_blobdir().to_str().unwrap();
-        let filename = format!("{blobdir}/{filename}");
-        let bytes = tokio::fs::read(&filename).await.unwrap();
-
-        assert_eq!(bytes, key.to_asc().into_bytes());
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_import_private_key_exported_to_asc_file() {
-        let context = TestContext::new().await;
-        let key = alice_keypair();
-        let blobdir = Path::new("$BLOBDIR");
-        let filename = export_key_to_asc_file(&context.ctx, blobdir, None, &key)
-            .await
-            .unwrap();
-        let fingerprint = filename
-            .strip_prefix("private-key-default-")
-            .unwrap()
-            .strip_suffix(".asc")
-            .unwrap();
-        assert_eq!(fingerprint, key.dc_fingerprint().hex());
-        let blobdir = context.ctx.get_blobdir().to_str().unwrap();
-        let filename = format!("{blobdir}/{filename}");
-        let bytes = tokio::fs::read(&filename).await.unwrap();
-
-        assert_eq!(bytes, key.to_asc().into_bytes());
-
-        let alice = &TestContext::new().await;
-        if let Err(err) = imex(alice, ImexMode::ImportSelfKeys, Path::new(&filename), None).await {
-            panic!("got error on import: {err:#}");
-        }
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_export_and_import_key_from_dir() {
-        let export_dir = tempfile::tempdir().unwrap();
-
-        let context = TestContext::new_alice().await;
-        if let Err(err) = imex(
-            &context.ctx,
-            ImexMode::ExportSelfKeys,
-            export_dir.path(),
-            None,
-        )
-        .await
-        {
-            panic!("got error on export: {err:#}");
-        }
-
-        let context2 = TestContext::new().await;
-        if let Err(err) = imex(
-            &context2.ctx,
-            ImexMode::ImportSelfKeys,
-            export_dir.path(),
-            None,
-        )
-        .await
-        {
-            panic!("got error on import: {err:#}");
-        }
-        context2.assert_warn("Failed to import secret key").await;
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_import_second_key() -> Result<()> {
-        let alice = &TestContext::new_alice().await;
-        let chat = alice.create_chat(alice).await;
-        let sent = alice.send_text(chat.id, "Encrypted with old key").await;
-        let export_dir = tempfile::tempdir()?;
-
-        let alice = &TestContext::new().await;
-        alice.configure_addr("alice@example.org").await;
-        imex(alice, ImexMode::ExportSelfKeys, export_dir.path(), None).await?;
-
-        let alice = &TestContext::new_alice().await;
-        let old_key = key::load_self_secret_key(alice).await?;
-
-        assert!(
-            imex(alice, ImexMode::ImportSelfKeys, export_dir.path(), None)
-                .await
-                .is_err()
-        );
-
-        // Importing a second key is not allowed anymore,
-        // even as a non-default key.
-        assert_eq!(key::load_self_secret_key(alice).await?, old_key);
-
-        let msg = alice.recv_msg(&sent).await;
-        assert!(msg.get_showpadlock());
-        assert_eq!(msg.chat_id, alice.get_self_chat().await.id);
-        assert_eq!(msg.get_text(), "Encrypted with old key");
-
-        alice
-            .assert_warns_or_errors(&[
-                "Failed to import key because we already have a key",
-                "rPGP error: unexpected block type: PGP PUBLIC KEY BLOCK",
-                "IMEX failed to complete",
-                "No private keys found in",
-            ])
-            .await;
-
-        Ok(())
-    }
+    use crate::test_utils::{TestContext, TestContextManager};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_export_and_import_backup() -> Result<()> {

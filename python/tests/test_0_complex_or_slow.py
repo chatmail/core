@@ -177,16 +177,8 @@ def test_see_new_member_after_going_online(acfactory, tmp_path, lp):
     """
     ac1, ac2 = acfactory.get_online_accounts(2)
     ac2_addr = ac2.get_config("addr")
-    acfactory.remove_preconfigured_keys()
-    ac1_offl = acfactory.new_online_configuring_account(cloned_from=ac1)
-    for ac in [ac1, ac1_offl]:
-        ac.set_config("bcc_self", "1")
-    acfactory.bring_accounts_online()
-    dir = tmp_path / "exportdir"
-    dir.mkdir()
-    ac1.export_self_keys(str(dir))
-    ac1_offl.import_self_keys(str(dir))
-    ac1_offl.stop_io()
+    ac1_offl = acfactory.get_unconfigured_account()
+    ac1_offl.import_all(ac1.export_all(str(tmp_path)))
 
     lp.sec("ac1: create group QR, ac2 scans and joins")
     chat = ac1.create_group_chat("hello")
@@ -227,16 +219,8 @@ def test_use_new_group_after_going_online(acfactory, data, tmp_path, lp):
       missing, cannot encrypt".
     """
     ac1, ac2 = acfactory.get_online_accounts(2)
-    acfactory.remove_preconfigured_keys()
-    ac2_offl = acfactory.new_online_configuring_account(cloned_from=ac2)
-    for ac in [ac2, ac2_offl]:
-        ac.set_config("bcc_self", "1")
-    acfactory.bring_accounts_online()
-    dir = tmp_path / "exportdir"
-    dir.mkdir()
-    ac2.export_self_keys(str(dir))
-    ac2_offl.import_self_keys(str(dir))
-    ac2_offl.stop_io()
+    ac2_offl = acfactory.get_unconfigured_account()
+    ac2_offl.import_all(ac2.export_all(str(tmp_path)))
 
     lp.sec("ac1: set avatar")
     avatar_path = data.get_path("d.png")

@@ -270,7 +270,7 @@ async fn test_file_handling() {
             .is_err()
     );
     assert!(
-        write_file(context, Path::new("$BLOBDIR/foobar"), b"content")
+        fs::write(context.get_blobdir().join("foobar"), b"content")
             .await
             .is_ok()
     );
@@ -310,7 +310,7 @@ async fn test_file_handling() {
 
     let fn0 = "$BLOBDIR/data.data";
     assert!(
-        write_file(context, Path::new(fn0), b"content")
+        fs::write(context.get_blobdir().join("data.data"), b"content")
             .await
             .is_ok()
     );

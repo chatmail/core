@@ -29,16 +29,6 @@ use crate::pgp::autocrypt2::Autocrypt2Tsk;
 use crate::pgp::pgp_time;
 use crate::tools::{self, time_elapsed};
 
-fn key_armor_options() -> pgp::composed::ArmorOptions<'static> {
-    pgp::composed::ArmorOptions {
-        headers: None,
-
-        // Explicitly disable optional CRC24 footer.
-        // It is enabled by default as of version 0.21.1 of rPGP.
-        include_checksum: false,
-    }
-}
-
 /// Convenience trait for working with keys.
 ///
 /// This trait is implemented for rPGP's [SignedPublicKey] and
@@ -120,11 +110,6 @@ pub trait DcKey: Serialize + Deserializable + Clone {
     fn to_base64(&self) -> String {
         base64::engine::general_purpose::STANDARD.encode(DcKey::to_bytes(self))
     }
-
-    /// Serialise the key to ASCII-armored representation.
-    // Since .to_armored_string() are actual methods on SignedPublicKey and
-    // SignedSecretKey we can not generically implement this.
-    fn to_asc(&self) -> String;
 
     /// The fingerprint for the key.
     fn dc_fingerprint(&self) -> Fingerprint;
@@ -341,7 +326,7 @@ pub(crate) async fn load_self_public_key(context: &Context) -> Result<SignedPubl
 ///
 /// Normally the private key is generated when the first message is
 /// sent but in a few locations there are no such guarantees,
-/// e.g. when exporting keys, and calling this function ensures a
+/// e.g. when exporting a backup, and calling this function ensures a
 /// private key will be present.
 pub async fn ensure_secret_key_exists(context: &Context) -> Result<()> {
     load_self_public_key(context).await?;
@@ -424,17 +409,6 @@ pub(crate) async fn load_self_secret_key(context: &Context) -> Result<SignedSecr
 }
 
 impl DcKey for SignedPublicKey {
-    fn to_asc(&self) -> String {
-        // Not using .to_armored_string() to make clear *why* it is
-        // safe to ignore this error.
-        // Because we write to a Vec<u8> the io::Write impls never
-        // fail and we can hide this error.
-        let mut buf = Vec::new();
-        self.to_armored_writer(&mut buf, key_armor_options())
-            .unwrap_or_default();
-        std::string::String::from_utf8(buf).unwrap_or_default()
-    }
-
     fn is_private() -> bool {
         false
     }
@@ -445,17 +419,6 @@ impl DcKey for SignedPublicKey {
 }
 
 impl DcKey for SignedSecretKey {
-    fn to_asc(&self) -> String {
-        // Not using .to_armored_string() to make clear *why* it is
-        // safe to do these unwraps.
-        // Because we write to a Vec<u8> the io::Write impls never
-        // fail and we can hide this error.  The string is always ASCII.
-        let mut buf = Vec::new();
-        self.to_armored_writer(&mut buf, key_armor_options())
-            .unwrap_or_default();
-        std::string::String::from_utf8(buf).unwrap_or_default()
-    }
-
     fn is_private() -> bool {
         true
     }
@@ -759,19 +722,6 @@ i8pcjGO+IZffvyZJVRWfVooBJmWWbPB1pueo3tx8w3+fcuzpxz+RLFKaPyqXO+dD
         .expect("failed to decode");
         let binary = DcKey::to_bytes(&private_key);
         SignedSecretKey::from_slice(&binary).expect("invalid private key");
-    }
-
-    #[test]
-    fn test_asc_roundtrip() {
-        let key = KEYPAIR.clone().to_public_key();
-        let asc = key.to_asc();
-        let key2 = SignedPublicKey::from_asc(&asc).unwrap();
-        assert_eq!(key, key2);
-
-        let key = KEYPAIR.clone();
-        let asc = key.to_asc();
-        let key2 = SignedSecretKey::from_asc(&asc).unwrap();
-        assert_eq!(key, key2);
     }
 
     #[test]
