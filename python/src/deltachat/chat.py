@@ -392,7 +392,7 @@ class Chat:
     def add_contact(self, obj):
         """add a contact to this chat.
 
-        :params obj: Contact, Account or e-mail address.
+        :params obj: Contact or Account.
         :raises ValueError: if contact could not be added
         :returns: None
         """

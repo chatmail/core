@@ -37,39 +37,31 @@ fn long_text() -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_chat_info() {
-    let t = TestContext::new().await;
-    let chat = t.create_chat_with_contact("bob", "bob@example.com").await;
-    let info = chat.get_info(&t).await.unwrap();
+    let mut tcm = TestContextManager::new();
+    let t = &tcm.alice().await;
+    let bob = &tcm.bob().await;
+    let chat = t.create_chat(bob).await;
+    let info = chat.get_info(t).await.unwrap();
 
     // Ensure we can serialize this.
     println!("{}", serde_json::to_string_pretty(&info).unwrap());
 
-    let expected = format!(
-        r#"{{
-  "id": 10,
+    let expected = r#"{
+  "id": 1001,
   "type": 100,
-  "name": "bob",
+  "name": "bob@example.net",
   "archived": false,
   "param": "",
   "is_sending_locations": false,
-  "color": 29381,
-  "profile_image": {},
+  "color": 12197376,
+  "profile_image": "",
   "draft": "",
   "is_muted": false,
   "ephemeral_timer": "Disabled"
-}}"#,
-        // We need to do it like this so that the test passes on Windows:
-        serde_json::to_string(
-            t.get_blobdir()
-                .join("4138c52e5bc1c576cda7dd44d088c07.png")
-                .to_str()
-                .unwrap()
-        )
-        .unwrap()
-    );
+}"#;
 
     // Ensure we can deserialize this.
-    serde_json::from_str::<ChatInfo>(&expected).unwrap();
+    serde_json::from_str::<ChatInfo>(expected).unwrap();
 
     assert_eq!(serde_json::to_string_pretty(&info).unwrap(), expected);
 }
@@ -808,15 +800,16 @@ async fn test_leave_group() -> Result<()> {
 /// Test that adding or removing contacts in single chat is not allowed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_add_remove_contact_for_single() {
-    let ctx = TestContext::new_alice().await;
-    let bob = Contact::create(&ctx, "", "bob@f.br").await.unwrap();
+    let mut tcm = TestContextManager::new();
+    let ctx = tcm.alice().await;
+    let bob = ctx.add_or_lookup_contact_id(&tcm.bob().await).await;
     let chat_id = ChatId::create_for_contact(&ctx, bob).await.unwrap();
     let chat = Chat::load_from_db(&ctx, chat_id).await.unwrap();
     assert_eq!(chat.typ, Chattype::Single);
     assert_eq!(get_chat_contacts(&ctx, chat.id).await.unwrap().len(), 1);
 
     // adding or removing contacts from single chats result in an error
-    let claire = Contact::create(&ctx, "", "claire@foo.de").await.unwrap();
+    let claire = ctx.add_or_lookup_contact_id(&tcm.charlie().await).await;
     let added = add_contact_to_chat_ext(&ctx, Nosync, chat.id, claire, false).await;
     assert!(added.is_err());
     assert_eq!(get_chat_contacts(&ctx, chat.id).await.unwrap().len(), 1);
@@ -1665,10 +1658,9 @@ async fn test_set_chat_name() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_create_same_chat_twice() {
-    let context = TestContext::new().await;
-    let contact1 = Contact::create(&context.ctx, "bob", "bob@mail.de")
-        .await
-        .unwrap();
+    let mut tcm = TestContextManager::new();
+    let context = tcm.alice().await;
+    let contact1 = context.add_or_lookup_contact_id(&tcm.bob().await).await;
     assert_ne!(contact1, ContactId::UNDEFINED);
 
     let chat_id = ChatId::create_for_contact(&context.ctx, contact1)
@@ -1839,10 +1831,11 @@ async fn test_add_info_msg_with_cmd() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_lookup_by_contact_id() {
-    let ctx = TestContext::new_alice().await;
+    let mut tcm = TestContextManager::new();
+    let ctx = tcm.alice().await;
 
     // create contact, then unblocked chat
-    let contact_id = Contact::create(&ctx, "", "bob@foo.de").await.unwrap();
+    let contact_id = ctx.add_or_lookup_contact_id(&tcm.bob().await).await;
     assert_ne!(contact_id, ContactId::UNDEFINED);
     let found = ChatId::lookup_by_contact(&ctx, contact_id).await.unwrap();
     assert!(found.is_none());
@@ -1856,7 +1849,7 @@ async fn test_lookup_by_contact_id() {
     assert_eq!(chat2.blocked, Blocked::Not);
 
     // create contact, then blocked chat
-    let contact_id = Contact::create(&ctx, "", "claire@foo.de").await.unwrap();
+    let contact_id = ctx.add_or_lookup_contact_id(&tcm.charlie().await).await;
     let chat_id = ChatIdBlocked::get_for_contact(&ctx, contact_id, Blocked::Yes)
         .await
         .unwrap()

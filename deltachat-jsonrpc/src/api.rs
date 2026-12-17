@@ -1601,29 +1601,6 @@ impl CommandApi {
         .await
     }
 
-    /// Deprecated 2026-12. UIs should not offer to create a contact by email address
-    /// and should not support mailto: links.
-    /// This API is about to be removed.
-    ///
-    /// Add a single contact as a result of an explicit user action.
-    ///
-    /// Returns contact id of the created or existing contact.
-    async fn create_contact(
-        &self,
-        account_id: u32,
-        email: String,
-        name: Option<String>,
-    ) -> Result<u32> {
-        let ctx = self.get_context(account_id).await?;
-        if !may_be_valid_addr(&email) {
-            bail!(anyhow!(
-                "provided email address is not a valid email address"
-            ))
-        }
-        let contact_id = Contact::create(&ctx, &name.unwrap_or_default(), &email).await?;
-        Ok(contact_id.to_u32())
-    }
-
     /// Returns contact id of the created or existing DM chat with that contact
     async fn create_chat_by_contact_id(&self, account_id: u32, contact_id: u32) -> Result<u32> {
         let ctx = self.get_context(account_id).await?;
