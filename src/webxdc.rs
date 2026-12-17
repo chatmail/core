@@ -321,14 +321,10 @@ impl Context {
         can_info_msg: bool,
         from_id: ContactId,
     ) -> Result<Option<StatusUpdateSerial>> {
-        let resendable = from_id == ContactId::SELF
-            || !self
-                .sql
-                .exists(
-                    "SELECT COUNT(*) FROM chats WHERE id=? AND type=?",
-                    (instance.chat_id, Chattype::OutBroadcast),
-                )
-                .await?;
+        let chat_type = Chat::load_from_db(self, instance.chat_id).await?.typ;
+        let resendable = from_id == ContactId::SELF || chat_type != Chattype::OutBroadcast;
+        let from_subscriber =
+            !resendable || (from_id == ContactId::SELF && chat_type == Chattype::InBroadcast);
         let Some(status_update_serial) = self
             .write_status_update_inner(&instance.id, &status_update_item, timestamp, resendable)
             .await?
@@ -340,7 +336,8 @@ impl Context {
         let mut param_changed = false;
 
         let mut instance = instance.clone();
-        if let Some(ref document) = status_update_item.document
+        if !from_subscriber
+            && let Some(ref document) = status_update_item.document
             && instance
                 .param
                 .update_timestamp(Param::WebxdcDocumentTimestamp, timestamp)
@@ -349,7 +346,8 @@ impl Context {
             param_changed = true;
         }
 
-        if let Some(ref summary) = status_update_item.summary
+        if !from_subscriber
+            && let Some(ref summary) = status_update_item.summary
             && instance
                 .param
                 .update_timestamp(Param::WebxdcSummaryTimestamp, timestamp)
@@ -365,6 +363,7 @@ impl Context {
         let info_mid = format!("{uid}@webxdc.localhost");
 
         if can_info_msg
+            && !from_subscriber
             && let Some(ref info) = status_update_item.info
             && rfc724_mid_exists(self, &info_mid).await?.is_none()
         {
@@ -507,6 +506,9 @@ impl Context {
     /// If the instance is a draft,
     /// the status update is sent once the instance is actually sent.
     /// Otherwise, the update is sent as soon as possible.
+    ///
+    /// In a broadcast channel, an update sent by a subscriber goes to the channel owner only,
+    /// and its `info`, `document` and `summary` are ignored.
     pub async fn send_webxdc_status_update(
         &self,
         instance_msg_id: MsgId,

@@ -1023,6 +1023,9 @@ void            dc_send_edit_request         (dc_context_t* context, uint32_t ms
  * This allows preparing webxdc instances,
  * e.g. defining a poll with predefined answers.
  *
+ * In a broadcast channel, an update sent by a subscriber goes to the channel owner only,
+ * and its `info`, `document` and `summary` are ignored.
+ *
  * Other members will be informed by #DC_EVENT_WEBXDC_STATUS_UPDATE that there is a new update.
  * You will also get the #DC_EVENT_WEBXDC_STATUS_UPDATE yourself
  * and the update you sent will also be included in dc_get_webxdc_status_updates().
