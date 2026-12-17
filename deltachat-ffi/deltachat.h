@@ -5368,7 +5368,6 @@ int64_t         dc_lot_get_timestamp     (const dc_lot_t* lot);
 /**
  * Message containing a shared contact represented as a vCard (virtual contact file)
  * with email address, key and possibly other fields.
- * Other vCards are received and sent as #DC_MSG_FILE.
  */
 #define DC_MSG_VCARD     90
 

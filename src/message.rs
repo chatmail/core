@@ -2341,9 +2341,9 @@ pub enum Viewtype {
     /// Message is an webxdc instance.
     Webxdc = 80,
 
-    /// Message containing shared contacts represented as a vCard (virtual contact file)
-    /// with email addresses and possibly other fields.
-    /// Use `parse_vcard()` to retrieve them.
+    /// Message containing a shared contact represented as a vCard (virtual contact file)
+    /// with email address, key and possibly other fields.
+    /// Use `parse_vcard()` to retrieve it.
     Vcard = 90,
 }
 
