@@ -425,11 +425,10 @@ impl Context {
             if encrypted {
                 let mut msg = Message::new_text(
                     "⚠️ This profile uses experimental database encryption \
-                     that is no longer supported. The next version of Delta Chat will not open it.\n\n\
+                     that is no longer supported. The next version of DeltaTouch will not open it.\n\n\
                      👉 To keep your chats:\n\n\
-                     - Export a backup via \"Settings / Chats / Export Backup\"\n\n\
-                     - In the profile switcher, choose \"Add Profile / I Already Have a Profile / Restore from Backup\" and select the backup\n\n\
-                     - Only if this was successful, delete the old profile"
+                     - In \"Settings / Advanced\", disable \"Encrypted Database\"\n\n\
+                     - Follow the instructions on the screen"
                         .to_string(),
                 );
                 let important = true; // Show a notification to the user
