@@ -447,7 +447,7 @@ async fn import_vcard_contact(context: &Context, contact: &VcardContact) -> Resu
             .ok()
     });
 
-    let public_key = key.context("vCard contact has no valid key")?;
+    let public_key = key.context("vCard contact has no key")?;
     import_public_key(context, &public_key)
         .await
         .context("Failed to import public key from vCard")?;
