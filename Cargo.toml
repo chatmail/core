@@ -12,7 +12,7 @@ panic = 'abort'
 opt-level = 1
 
 [profile.test]
-# Make anyhow `backtrace` feature useful.
+# Make backtraces useful.
 # With `debug = 0` there are no line numbers in the backtrace
 # produced with RUST_BACKTRACE=1.
 debug = 1
@@ -111,7 +111,6 @@ walkdir = "2.5.0"
 webpki-roots = "1.0.10"
 
 [dev-dependencies]
-anyhow = { workspace = true, features = ["backtrace"] } # Enable `backtrace` feature in tests.
 criterion = { version = "0.8.1", features = ["async_tokio"] }
 deltachat-time = { path = "./deltachat-time" }
 futures-lite = { workspace = true }
