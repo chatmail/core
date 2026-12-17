@@ -439,6 +439,9 @@ pub enum Config {
     /// MsgId of webxdc map integration.
     WebxdcIntegration,
 
+    /// Device token id, used to get a single token per device on the chatmail server.
+    DeviceTokenId,
+
     /// Last device token stored on the chatmail server.
     ///
     /// If it has not changed, we do not store

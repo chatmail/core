@@ -337,6 +337,7 @@ async fn test_get_info_completeness() {
         "socks5_password",
         "key_id",
         "webxdc_integration",
+        "device_token_id",
         "device_token",
         "encrypted_device_token",
         "stats_last_update",

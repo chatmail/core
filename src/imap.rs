@@ -1403,7 +1403,20 @@ impl Session {
                 old_encrypted_device_token
             }
             _ => {
-                let encrypted_device_token = encrypt_device_token(&device_token)
+                let opt_token_id = context.get_config(Config::DeviceTokenId).await?;
+
+                let token_id = match opt_token_id {
+                    Some(t) => t,
+                    None => {
+                        let token = uuid::Uuid::new_v4().to_string();
+                        context
+                            .set_config_internal(Config::DeviceTokenId, Some(&token))
+                            .await?;
+                        token
+                    }
+                };
+
+                let encrypted_device_token = encrypt_device_token(&token_id, &device_token)
                     .context("Failed to encrypt device token")?;
                 context
                     .set_config_internal(Config::DeviceToken, Some(&device_token))

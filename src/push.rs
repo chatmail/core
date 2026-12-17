@@ -65,7 +65,7 @@ fn pad_device_token(s: &str) -> String {
 /// Encrypts device token with OpenPGP.
 ///
 /// The result is base64-encoded and not ASCII armored to avoid dealing with newlines.
-pub(crate) fn encrypt_device_token(device_token: &str) -> Result<String> {
+pub(crate) fn encrypt_device_token(token_id: &str, device_token: &str) -> Result<String> {
     let public_key = pgp::composed::SignedPublicKey::from_asc(NOTIFIERS_PUBLIC_KEY)?;
     let encryption_subkey = public_key
         .public_subkeys
@@ -83,7 +83,8 @@ pub(crate) fn encrypt_device_token(device_token: &str) -> Result<String> {
     let encoded_message = msg.to_vec(&mut rng)?;
 
     Ok(format!(
-        "openpgp:{}",
+        "openpgp:v2:{}:{}",
+        token_id,
         base64::engine::general_purpose::STANDARD.encode(encoded_message)
     ))
 }
@@ -137,14 +138,25 @@ mod tests {
 
     #[test]
     fn test_encrypt_device_token() {
-        let fcm_token = encrypt_device_token("fcm-chat.delta:c67DVcpVQN2rJHiSszKNDW:APA91bErcJV2b8qG0IT4aiuCqw6Al0_SbydSuz3V0CHBR1X7Fp8YzyvlpxNZIOGYVDFKejZGE1YiGSaqxmkr9ds0DuALmZNDwqIhuZWGKKrs3r7DTSkQ9MQ").unwrap();
-        let fcm_beta_token = encrypt_device_token("fcm-chat.delta.beta:chu-GhZCTLyzq1XseJp3na:APA91bFlsfDawdszWTyOLbxBy7KeRCrYM-SBFqutebF5ix0EZKMuCFUT_Y7R7Ex_eTQG_LbOu3Ky_z5UlTMJtI7ufpIp5wEvsFmVzQcOo3YhrUpbiSVGIlk").unwrap();
+        let token_id = "a32f7b97-e0bf-4873-b810-675a86c2b5c6";
+        let fcm_token = encrypt_device_token(
+            token_id,
+            "fcm-chat.delta:c67DVcpVQN2rJHiSszKNDW:APA91bErcJV2b8qG0IT4aiuCqw6Al0_SbydSuz3V0CHBR1X7Fp8YzyvlpxNZIOGYVDFKejZGE1YiGSaqxmkr9ds0DuALmZNDwqIhuZWGKKrs3r7DTSkQ9MQ"
+        )
+        .unwrap();
+        let fcm_beta_token = encrypt_device_token(
+            token_id,
+            "fcm-chat.delta.beta:chu-GhZCTLyzq1XseJp3na:APA91bFlsfDawdszWTyOLbxBy7KeRCrYM-SBFqutebF5ix0EZKMuCFUT_Y7R7Ex_eTQG_LbOu3Ky_z5UlTMJtI7ufpIp5wEvsFmVzQcOo3YhrUpbiSVGIlk"
+        )
+        .unwrap();
         let apple_token = encrypt_device_token(
+            token_id,
             "0155b93b7eb867a0d8b7328b978bb15bf22f70867e39e168d03f199af9496894",
         )
         .unwrap();
 
         assert_eq!(fcm_token.len(), fcm_beta_token.len());
         assert_eq!(apple_token.len(), fcm_token.len());
+        assert!(fcm_token.starts_with("openpgp:v2:a32f7b97-e0bf-4873-b810-675a86c2b5c6:"));
     }
 }
