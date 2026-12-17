@@ -581,6 +581,12 @@ CREATE TABLE msgs_status_updates (
     msg_id INTEGER,
     update_item TEXT DEFAULT '',
     uid TEXT UNIQUE,
+
+    -- Whether the update may be sent to others.
+    -- Not set for subscribers' updates received by the broadcast channel owner,
+    -- so that the owner does not relay them.
+    resendable INTEGER NOT NULL DEFAULT 1,
+
     FOREIGN KEY(msg_id) REFERENCES msgs(id) ON DELETE CASCADE
 );
 CREATE INDEX msgs_status_updates_index1 ON msgs_status_updates (msg_id);

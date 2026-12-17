@@ -2842,6 +2842,16 @@ CREATE TABLE smtp_failure (
         .await?;
     }
 
+    inc_and_check(&mut migration_version, 172)?;
+    if dbversion < migration_version {
+        // Existing rows are resendable, as subscribers could not send updates before.
+        sql.execute_migration(
+            "ALTER TABLE msgs_status_updates ADD COLUMN resendable INTEGER NOT NULL DEFAULT 1",
+            migration_version,
+        )
+        .await?;
+    }
+
     let new_version = sql
         .get_raw_config_int(VERSION_CFG)
         .await?
