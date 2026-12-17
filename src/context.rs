@@ -424,12 +424,12 @@ impl Context {
             self.sql.open(self, passphrase).await?;
             if encrypted {
                 let mut msg = Message::new_text(
-                    "⚠️ This profile uses an encrypted database, which was always experimental \
-                     and is no longer supported. The next version of Delta Chat will not be able to open it.\n\n\
+                    "⚠️ This profile uses experimental database encryption \
+                     that is no longer supported. The next version of Delta Chat will not open it.\n\n\
                      👉 To keep your chats:\n\n\
-                     - Export a backup of this profile in the settings\n\n\
-                     - Add a new profile, choose \"I Already Have a Profile / Restore from Backup\" and select the backup\n\n\
-                     - Only if this was successful, delete the old encrypted profile"
+                     - Export a backup via \"Settings / Chats / Export Backup\"\n\n\
+                     - In the profile switcher, choose \"Add Profile / I Already Have a Profile / Restore from Backup\" and select the backup\n\n\
+                     - Only if this was successful, delete the old profile"
                         .to_string(),
                 );
                 let important = true; // Show a notification to the user
