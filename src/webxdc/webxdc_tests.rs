@@ -2670,8 +2670,8 @@ async fn test_webxdc_broadcast_channel_updates() -> Result<()> {
         r#"[{"payload":"hello from alice","serial":1,"max_serial":1}]"#
     );
 
-    // Bob sends a webxdc update, Bob sees ones own update, Alice receives it, but Charlie does not
-    bob.send_webxdc_status_update(bob_instance.id, r#"{"payload": "hello from bob"}"#)
+    // Bob sends a webxdc update, Bob sees his own update, Alice receives it, but Charlie does not
+    bob.send_webxdc_status_update(bob_instance.id, r#"{"payload": "hello from bob", "info": "Bob info", "document": "Bob document", "summary": "Bob summary"}"#)
         .await?;
     bob.flush_status_updates().await?;
     let sent3 = bob.pop_sent_msg().await;
@@ -2682,7 +2682,7 @@ async fn test_webxdc_broadcast_channel_updates() -> Result<()> {
         bob.get_webxdc_status_updates(bob_instance.id, StatusUpdateSerial(0))
             .await?,
         r#"[{"payload":"hello from alice","serial":1,"max_serial":2},
-{"payload":"hello from bob","serial":2,"max_serial":2}]"#
+{"payload":"hello from bob","info":"Bob info","document":"Bob document","summary":"Bob summary","serial":2,"max_serial":2}]"#
     );
 
     alice.recv_msg_trash(&sent3).await;
@@ -2691,8 +2691,18 @@ async fn test_webxdc_broadcast_channel_updates() -> Result<()> {
             .get_webxdc_status_updates(alice_instance.id, StatusUpdateSerial(0))
             .await?,
         r#"[{"payload":"hello from alice","serial":1,"max_serial":2},
-{"payload":"hello from bob","serial":2,"max_serial":2}]"#
+{"payload":"hello from bob","info":"Bob info","document":"Bob document","summary":"Bob summary","serial":2,"max_serial":2}]"#
     );
+
+    // Bob's update changes nothing visible in the channel
+    for (t, instance) in [(alice, &alice_instance), (bob, &bob_instance)] {
+        assert_eq!(t.get_last_msg_in(instance.chat_id).await.id, instance.id);
+        let info = Message::load_from_db(t, instance.id)
+            .await?
+            .get_webxdc_info(t)
+            .await?;
+        assert_eq!((info.document.as_str(), info.summary.as_str()), ("", ""));
+    }
 
     Ok(())
 }
