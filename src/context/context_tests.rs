@@ -528,6 +528,23 @@ async fn test_check_passphrase() -> Result<()> {
     assert_eq!(context.open("false".to_string()).await?, false);
     assert_eq!(context.open("foo".to_string()).await?, true);
 
+    let device_chat_id = ChatId::get_for_contact(&context, ContactId::DEVICE).await?;
+    let msgs = chat::get_chat_msgs(&context, device_chat_id).await?;
+    assert_eq!(msgs.len(), 1);
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_no_encrypted_db_device_msg_for_unencrypted_db() -> Result<()> {
+    let dir = tempdir()?;
+    let context = ContextBuilder::new(dir.path().join("db.sqlite"))
+        .open()
+        .await?;
+    assert_eq!(
+        chat::was_device_msg_ever_added(&context, "encrypted-db-unsupported").await?,
+        false
+    );
     Ok(())
 }
 
