@@ -1,3 +1,6 @@
+from deltachat_rpc_client import EventType
+
+
 def test_webxdc(acf, rpcdata) -> None:
     alice, bob = acf.get_online_accounts(2)
 
@@ -52,3 +55,44 @@ def test_webxdc_insert_lots_of_updates(acf, rpcdata) -> None:
 
     for i in range(2000):
         message.send_webxdc_status_update({"payload": str(i)}, "description")
+
+
+def test_webxdc_broadcast_channel(acf, rpcdata):
+    alice, bob, fiona = acf.get_online_accounts(3)
+
+    alice_chat = alice.create_broadcast("Channel")
+    qr_code = alice_chat.get_qr_code()
+    for subscriber in (bob, fiona):
+        subscriber.secure_join(qr_code)
+        alice.wait_for_securejoin_inviter_success()
+        subscriber.wait_for_securejoin_joiner_success()
+        assert subscriber.wait_for_incoming_msg().get_snapshot().text == "You joined the channel."
+
+    some_app_path = rpcdata.get_path("webxdc/chess.xdc")
+    alice_app = alice_chat.send_message(file=some_app_path)
+    bob_app = bob.wait_for_incoming_msg()
+    fiona_app = fiona.wait_for_incoming_msg()
+    bob_info = bob_app.get_webxdc_info()
+    assert bob_info["isBroadcast"]
+    assert not bob_info["isAppSender"]
+
+    def wait_for_payload(account, app, payload):
+        while payload not in [update["payload"] for update in app.get_webxdc_status_updates()]:
+            account.wait_for_event(EventType.WEBXDC_STATUS_UPDATE)
+
+    bob_update = {"payload": "Bob payload", "info": "Bob info", "document": "Bob document", "summary": "Bob summary"}
+    bob_app.send_webxdc_status_update(bob_update, "")
+    wait_for_payload(alice, alice_app, "Bob payload")
+
+    # Neither resending the app nor the owner's next update relays Bob's update.
+    alice_app.resend()
+    alice_app.send_webxdc_status_update({"payload": "Alice payload"}, "")
+    wait_for_payload(bob, bob_app, "Alice payload")
+    wait_for_payload(fiona, fiona_app, "Alice payload")
+    assert [update["payload"] for update in fiona_app.get_webxdc_status_updates()] == ["Alice payload"]
+
+    for account, app in ((alice, alice_app), (bob, bob_app)):
+        info = app.get_webxdc_info()
+        assert (info["document"], info["summary"]) == (None, None)
+        chat = account.get_chat_by_id(app.get_snapshot().chat_id)
+        assert "Bob info" not in [msg.get_snapshot().text for msg in chat.get_messages()]

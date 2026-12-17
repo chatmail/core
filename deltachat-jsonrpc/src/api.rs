@@ -2160,6 +2160,10 @@ impl CommandApi {
     //                   webxdc
     // ---------------------------------------------
 
+    /// Sends a status update for a webxdc instance.
+    ///
+    /// In a broadcast channel, an update sent by a subscriber goes to the channel owner only,
+    /// and its `info`, `document` and `summary` are ignored.
     async fn send_webxdc_status_update(
         &self,
         account_id: u32,
