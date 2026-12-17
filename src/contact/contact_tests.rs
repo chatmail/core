@@ -62,8 +62,20 @@ async fn test_get_contacts() -> Result<()> {
     let contacts = Contact::get_all(&context.ctx, 0, Some("MyNameIsΔ")).await?;
     assert_eq!(contacts.len(), 0);
 
-    Contact::create(&context, "Δ-someone", "claire@example.org").await?;
-    Contact::create(&context, "", "dave@example.org").await?;
+    Contact::add_or_lookup(
+        &context,
+        "Δ-someone",
+        &ContactAddress::new("claire@example.org")?,
+        Origin::ManuallyCreated,
+    )
+    .await?;
+    Contact::add_or_lookup(
+        &context,
+        "",
+        &ContactAddress::new("dave@example.org")?,
+        Origin::ManuallyCreated,
+    )
+    .await?;
 
     let id = context.add_or_lookup_contact_id(&alice).await;
     assert_ne!(id, ContactId::UNDEFINED);
@@ -578,10 +590,7 @@ async fn test_remote_authnames() {
     assert_eq!(contact.get_display_name(), "bob2");
 
     // manually edit name to "bob3" - authname should be still be "bob2" as given in `From:` above
-    let contact_id = Contact::create(&t, "bob3", "bob@example.org")
-        .await
-        .unwrap();
-    assert!(!contact_id.is_special());
+    contact_id.set_name(&t, "bob3").await.unwrap();
     let contact = Contact::get_by_id(&t, contact_id).await.unwrap();
     assert_eq!(contact.get_authname(), "bob2");
     assert_eq!(contact.get_name(), "bob3");
@@ -609,7 +618,14 @@ async fn test_remote_authnames_create_empty() {
     let t = TestContext::new().await;
 
     // manually create "claire@example.org" without a given name
-    let contact_id = Contact::create(&t, "", "claire@example.org").await.unwrap();
+    let (contact_id, _) = Contact::add_or_lookup(
+        &t,
+        "",
+        &ContactAddress::new("claire@example.org").unwrap(),
+        Origin::ManuallyCreated,
+    )
+    .await
+    .unwrap();
     assert!(!contact_id.is_special());
     let contact = Contact::get_by_id(&t, contact_id).await.unwrap();
     assert_eq!(contact.get_authname(), "");
@@ -703,9 +719,14 @@ async fn test_remote_authnames_edit_empty() {
     let t = TestContext::new().await;
 
     // manually create "dave@example.org"
-    let contact_id = Contact::create(&t, "dave1", "dave@example.org")
-        .await
-        .unwrap();
+    let (contact_id, _) = Contact::add_or_lookup(
+        &t,
+        "dave1",
+        &ContactAddress::new("dave@example.org").unwrap(),
+        Origin::ManuallyCreated,
+    )
+    .await
+    .unwrap();
     let contact = Contact::get_by_id(&t, contact_id).await.unwrap();
     assert_eq!(contact.get_authname(), "");
     assert_eq!(contact.get_name(), "dave1");
@@ -726,7 +747,7 @@ async fn test_remote_authnames_edit_empty() {
     assert_eq!(contact.get_display_name(), "dave1");
 
     // manually clear the name
-    Contact::create(&t, "", "dave@example.org").await.unwrap();
+    contact_id.set_name(&t, "").await.unwrap();
     let contact = Contact::get_by_id(&t, contact_id).await.unwrap();
     assert_eq!(contact.get_authname(), "dave2");
     assert_eq!(contact.get_name(), "");
@@ -741,53 +762,6 @@ fn test_addr_cmp() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_name_in_address() {
-    let t = TestContext::new().await;
-
-    let contact_id = Contact::create(&t, "", "<dave@example.org>").await.unwrap();
-    let contact = Contact::get_by_id(&t, contact_id).await.unwrap();
-    assert_eq!(contact.get_name(), "");
-    assert_eq!(contact.get_addr(), "dave@example.org");
-
-    let contact_id = Contact::create(&t, "", "Mueller, Dave <dave@example.org>")
-        .await
-        .unwrap();
-    let contact = Contact::get_by_id(&t, contact_id).await.unwrap();
-    assert_eq!(contact.get_name(), "Mueller, Dave");
-    assert_eq!(contact.get_addr(), "dave@example.org");
-
-    let contact_id = Contact::create(&t, "name1", "name2 <dave@example.org>")
-        .await
-        .unwrap();
-    let contact = Contact::get_by_id(&t, contact_id).await.unwrap();
-    assert_eq!(contact.get_name(), "name1");
-    assert_eq!(contact.get_addr(), "dave@example.org");
-
-    assert!(
-        Contact::create(&t, "", "<dskjfdslk@sadklj.dk")
-            .await
-            .is_err()
-    );
-    assert!(
-        Contact::create(&t, "", "<dskjf>dslk@sadklj.dk>")
-            .await
-            .is_err()
-    );
-    assert!(Contact::create(&t, "", "dskjfdslksadklj.dk").await.is_err());
-    assert!(
-        Contact::create(&t, "", "dskjfdslk@sadklj.dk>")
-            .await
-            .is_err()
-    );
-    assert!(Contact::create(&t, "", "dskjf dslk@d.e").await.is_err());
-    assert!(
-        Contact::create(&t, "", "<dskjf dslk@sadklj.dk")
-            .await
-            .is_err()
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_lookup_id_by_addr() {
     let t = TestContext::new().await;
 
@@ -796,9 +770,14 @@ async fn test_lookup_id_by_addr() {
         .unwrap();
     assert!(id.is_none());
 
-    let other_id = Contact::create(&t.ctx, "The Other", "the.other@example.net")
-        .await
-        .unwrap();
+    let (other_id, _) = Contact::add_or_lookup(
+        &t,
+        "The Other",
+        &ContactAddress::new("the.other@example.net").unwrap(),
+        Origin::ManuallyCreated,
+    )
+    .await
+    .unwrap();
     let id = Contact::lookup_id_by_addr(&t.ctx, "the.other@example.net", Origin::Unknown)
         .await
         .unwrap();
@@ -815,17 +794,35 @@ async fn test_lookup_id_by_addr() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_contact_get_color() -> Result<()> {
     let t = TestContext::new().await;
-    let contact_id = Contact::create(&t, "name", "name@example.net").await?;
+    let (contact_id, _) = Contact::add_or_lookup(
+        &t,
+        "name",
+        &ContactAddress::new("name@example.net")?,
+        Origin::ManuallyCreated,
+    )
+    .await?;
     let color1 = Contact::get_by_id(&t, contact_id).await?.get_color();
     assert_eq!(color1, 0x4844e2);
 
     let t = TestContext::new().await;
-    let contact_id = Contact::create(&t, "prename name", "name@example.net").await?;
+    let (contact_id, _) = Contact::add_or_lookup(
+        &t,
+        "prename name",
+        &ContactAddress::new("name@example.net")?,
+        Origin::ManuallyCreated,
+    )
+    .await?;
     let color2 = Contact::get_by_id(&t, contact_id).await?.get_color();
     assert_eq!(color2, color1);
 
     let t = TestContext::new().await;
-    let contact_id = Contact::create(&t, "Name", "nAme@exAmple.NET").await?;
+    let (contact_id, _) = Contact::add_or_lookup(
+        &t,
+        "Name",
+        &ContactAddress::new("nAme@exAmple.NET")?,
+        Origin::ManuallyCreated,
+    )
+    .await?;
     let color3 = Contact::get_by_id(&t, contact_id).await?.get_color();
     assert_eq!(color3, color1);
     Ok(())
@@ -1116,31 +1113,23 @@ async fn test_was_seen_recently_event() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_sync_create() -> Result<()> {
+async fn test_sync_rename_address_contact() -> Result<()> {
     let alice0 = &TestContext::new_alice().await;
     let alice1 = &TestContext::new_alice().await;
     for a in [alice0, alice1] {
         a.set_config_bool(Config::SyncMsgs, true).await?;
     }
 
-    Contact::create(alice0, "Bob", "bob@example.net").await?;
+    let addr = ContactAddress::new("bob@example.net")?;
+    let (a0b_contact_id, _) = Contact::add_or_lookup(alice0, "", &addr, Origin::Hidden).await?;
+    a0b_contact_id.set_name(alice0, "Bob Renamed").await?;
     test_utils::sync(alice0, alice1).await;
-    let a1b_contact_id =
-        Contact::lookup_id_by_addr(alice1, "bob@example.net", Origin::ManuallyCreated)
-            .await?
-            .unwrap();
-    let a1b_contact = Contact::get_by_id(alice1, a1b_contact_id).await?;
-    assert_eq!(a1b_contact.name, "Bob");
-    assert_eq!(a1b_contact.is_key_contact(), false);
-
-    Contact::create(alice0, "Bob Renamed", "bob@example.net").await?;
-    test_utils::sync(alice0, alice1).await;
-    let id = Contact::lookup_id_by_addr(alice1, "bob@example.net", Origin::ManuallyCreated)
+    let a1b_contact_id = Contact::lookup_id_by_addr(alice1, "bob@example.net", Origin::Hidden)
         .await?
         .unwrap();
-    assert_eq!(id, a1b_contact_id);
     let a1b_contact = Contact::get_by_id(alice1, a1b_contact_id).await?;
     assert_eq!(a1b_contact.name, "Bob Renamed");
+    assert_eq!(a1b_contact.origin, Origin::Hidden);
     assert_eq!(a1b_contact.is_key_contact(), false);
 
     Ok(())

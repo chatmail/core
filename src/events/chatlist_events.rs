@@ -476,7 +476,7 @@ mod test_chatlist_events {
     async fn test_unblock_contact() -> Result<()> {
         let mut tcm = TestContextManager::new();
         let alice = tcm.alice().await;
-        let contact_id = Contact::create(&alice, "example", "example@example.com").await?;
+        let contact_id = alice.add_or_lookup_contact_id(&tcm.bob().await).await;
         let _ = ChatId::create_for_contact(&alice, contact_id).await;
 
         alice.evtracker.clear_events();

@@ -76,6 +76,24 @@ describe("online tests", function () {
     accountsConfigured = true;
   });
 
+  it("should block and unblock contact", async function () {
+    if (!accountsConfigured) {
+      this.skip();
+    }
+    const vcard = await dc.rpc.makeVcard(accountId2, [C.DC_CONTACT_ID_SELF]);
+    const contactId = (await dc.rpc.importVcardContents(accountId1, vcard))[0];
+    expect((await dc.rpc.getContact(accountId1, contactId)).isBlocked).to.be
+      .false;
+    await dc.rpc.blockContact(accountId1, contactId);
+    expect((await dc.rpc.getContact(accountId1, contactId)).isBlocked).to.be
+      .true;
+    expect(await dc.rpc.getBlockedContacts(accountId1)).to.have.length(1);
+    await dc.rpc.unblockContact(accountId1, contactId);
+    expect((await dc.rpc.getContact(accountId1, contactId)).isBlocked).to.be
+      .false;
+    expect(await dc.rpc.getBlockedContacts(accountId1)).to.have.length(0);
+  });
+
   it("send and receive text message", async function () {
     if (!accountsConfigured) {
       this.skip();

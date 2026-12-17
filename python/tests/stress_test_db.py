@@ -27,10 +27,9 @@ def test_db_busy_error(acfactory):
             f.write(b"01234567890" * 1000_000)
     log(f"created {len(accounts)} bigfiles")
 
-    contact_addrs = [acc.get_self_contact().addr for acc in accounts]
     chat = accounts[0].create_group_chat("stress-group")
-    for addr in contact_addrs[1:]:
-        chat.add_contact(chat.account.create_contact(addr))
+    for acc in accounts[1:]:
+        chat.add_contact(acc)
 
     # setup auto-responder bots which report back failures/actions
     report_queue = Queue()

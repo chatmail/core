@@ -268,29 +268,22 @@ class Account:
         """
         return Contact(self, const.DC_CONTACT_ID_SELF)
 
-    def create_contact(self, obj, name: Optional[str] = None) -> Contact:
+    def create_contact(self, obj) -> Contact:
         """create a (new) Contact or return an existing one.
 
-        Calling this method will always result in the same
-        underlying contact id.  If there already is a Contact
-        with that e-mail address, it is unblocked and its display
-        `name` is updated if specified.
-
-        :param obj: email-address, Account or Contact instance.
-        :param name: (optional) display name for this contact
+        :param obj: Account or Contact instance.
         :returns: :class:`deltachat.contact.Contact` instance.
         """
-        if isinstance(obj, Account):
-            if not obj.is_configured():
-                raise ValueError("Can only add configured accounts as contacts")
-            assert name is None
-            vcard = obj.get_self_contact().make_vcard()
-            return self.import_vcard(vcard)[0]
-        (name, addr) = self.get_contact_addr_and_name(obj, name)
-        name_c = as_dc_charpointer(name)
-        addr_c = as_dc_charpointer(addr)
-        contact_id = lib.dc_create_contact(self._dc_context, name_c, addr_c)
-        return Contact(self, contact_id)
+        if isinstance(obj, Contact):
+            if obj.account != self:
+                raise ValueError(f"account mismatch {obj}")
+            return obj
+        if not isinstance(obj, Account):
+            raise TypeError(f"don't know how to create contact for {obj!r}")
+        if not obj.is_configured():
+            raise ValueError("Can only add configured accounts as contacts")
+        vcard = obj.get_self_contact().make_vcard()
+        return self.import_vcard(vcard)[0]
 
     def get_contact(self, obj) -> Optional[Contact]:
         if isinstance(obj, Account):
@@ -397,7 +390,7 @@ class Account:
         return (x for x in iter_array(dc_array, lambda x: Message.from_db(self, x)) if x is not None)
 
     def create_chat(self, obj) -> Chat:
-        """Create a single chat with Account, Contact or e-mail address."""
+        """Create a single chat with Account or Contact."""
         return self.create_contact(obj).create_chat()
 
     def create_group_chat(

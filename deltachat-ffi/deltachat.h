@@ -2146,21 +2146,6 @@ int             dc_may_be_valid_addr         (const char* addr);
 uint32_t        dc_lookup_contact_id_by_addr (dc_context_t* context, const char* addr);
 
 
-/**
- * Deprecated 2026-12. UIs should not offer to create a contact by email address
- * and should not support mailto: links.
- * This API is about to be removed.
- *
- * @memberof dc_context_t
- * @param context The context object.
- * @param name The name of the contact to add. If you do not know the name belonging
- *     to the address, you can give NULL here.
- * @param addr The e-mail address of the contact to add. If the e-mail address
- *     already exists, the name is updated and the origin is increased to
- *     "manually created".
- * @return The contact ID of the created or reused contact.
- */
-uint32_t        dc_create_contact            (dc_context_t* context, const char* name, const char* addr);
 
 
 #define         DC_GCL_ADD_SELF              0x02
@@ -4831,8 +4816,7 @@ uint32_t        dc_msg_get_saved_msg_id     (const dc_msg_t* msg);
  * authorized-name and given-name.
  * By default, these names are equal,
  * but functions working with contact names
- * (e.g. dc_contact_get_name(), dc_contact_get_display_name(),
- * or dc_create_contact())
+ * (e.g. dc_contact_get_name(), dc_contact_get_display_name())
  * only affect the given-name.
  */
 
@@ -4876,7 +4860,7 @@ char*           dc_contact_get_addr          (const dc_contact_t* contact);
 
 /**
  * Get the edited contact name.
- * This is the name as given or modified by the local user using dc_create_contact().
+ * This is the name as given or modified by the local user.
  * If there is no such name for the contact, an empty string is returned.
  * The function does not return the contact name as received from the network.
  *
