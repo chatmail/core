@@ -127,7 +127,7 @@ def test_download_on_demand(acf: RPCAccountFactory, rpcdata) -> None:
     alice_chat_bob = alice_contact_bob.create_chat()
     alice_chat_bob.send_text("hi")
 
-    alice.set_config("download_limit", "1")
+    alice.set_config("download_limit", "163840")
 
     msg = bob.wait_for_incoming_msg()
     chat_id = msg.get_snapshot().chat_id
