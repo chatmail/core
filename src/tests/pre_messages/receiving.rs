@@ -109,16 +109,13 @@ async fn test_receive_pre_message() -> Result<()> {
         alice,
         alice_group_id,
         Viewtype::Vcard,
-        format!(
-            "BEGIN:VCARD\r\n\
-             VERSION:4.0\r\n\
-             EMAIL:alice@example.org\r\n\
-             FN:Alice\r\n\
-             NOTE:{}\r\n\
-             END:VCARD\r\n",
-            String::from_utf8(vec![97u8; 1_000_000])?,
-        )
-        .as_bytes(),
+        contact::make_vcard(alice, &[contact::ContactId::SELF])
+            .await?
+            .replace(
+                "END:VCARD",
+                &format!("NOTE:{}\r\nEND:VCARD", "a".repeat(1_000_000)),
+            )
+            .as_bytes(),
     )
     .await?;
     let msg = bob.recv_msg(&pre_message).await;
