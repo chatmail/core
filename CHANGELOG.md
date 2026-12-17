@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.72.0] - 2026-12-17
+
+### API-Changes
+
+- Jsonrpc: sort stickers by recently added ([#8972](https://github.com/chatmail/core/pull/8972)).
+- [**breaking**] Remove self-key export and import APIs (#[9020](https://github.com/chatmail/core/pull/9020)).
+
+### Features / Changes
+
+- Warn about encrypted database ([#9022](https://github.com/chatmail/core/pull/9022)).
+- Ignore email addresses when loading public keys.
+
 ## [2.71.0] - 2026-12-16
 
 ### API-Changes
@@ -9327,3 +9339,4 @@ https://github.com/chatmail/core/pulls?q=is%3Apr+is%3Aclosed
 [2.69.0]: https://github.com/chatmail/core/compare/v2.68.0..v2.69.0
 [2.70.0]: https://github.com/chatmail/core/compare/v2.69.0..v2.70.0
 [2.71.0]: https://github.com/chatmail/core/compare/v2.70.0..v2.71.0
+[2.72.0]: https://github.com/chatmail/core/compare/v2.71.0..v2.72.0
