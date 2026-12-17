@@ -131,7 +131,8 @@ def test_remove_transport_keep_messages(acf) -> None:
 
 def test_download_on_demand(acf, rpcdata) -> None:
     alice, bob = acf.get_online_accounts(2)
-    alice.set_config("download_limit", "1")
+    # Min. UI setting as of v2.35
+    alice.set_config("download_limit", "163840")
 
     alice.stop_io()
     qr = acf.get_account_qr()
