@@ -432,10 +432,17 @@ impl Context {
                      - Only if this was successful, delete the old encrypted profile"
                         .to_string(),
                 );
-                chat::add_device_msg(self, Some("encrypted-db-unsupported"), Some(&mut msg))
-                    .await
-                    .log_err(self)
-                    .ok();
+                let important = true; // Show a notification to the user
+                chat::add_device_msg_with_importance(
+                    self,
+                    Some("encrypted-db-unsupported"),
+                    Some(&mut msg),
+                    important,
+                    time(),
+                )
+                .await
+                .log_err(self)
+                .ok();
             }
             Ok(true)
         } else {
