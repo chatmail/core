@@ -127,13 +127,14 @@ def test_download_on_demand(acf: RPCAccountFactory, rpcdata) -> None:
     alice_chat_bob = alice_contact_bob.create_chat()
     alice_chat_bob.send_text("hi")
 
+    # Min. UI setting as of v2.35
     alice.set_config("download_limit", "163840")
 
     msg = bob.wait_for_incoming_msg()
     chat_id = msg.get_snapshot().chat_id
     msg.get_snapshot().chat.accept()
     bob.get_chat_by_id(chat_id).send_message(
-        "Hello World, this message is bigger than 5 bytes",
+        "Hello World, this message is bigger than 163840 bytes",
         file=rpcdata.get_path("image/screenshot.jpg"),
     )
 
