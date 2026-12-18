@@ -631,11 +631,14 @@ impl Imap {
 
             let target = if delete { "" } else { folder };
 
+            // A deletion that commits between `rfc724_mid_exists_ext()` and this insert
+            // finds no `imap` row to mark, so the insert checks `msgs.deleted` itself.
             context
                 .sql
                 .execute(
                     "INSERT INTO imap (transport_id, rfc724_mid, folder, uid, uidvalidity, target)
-                       VALUES         (?,            ?,          ?,      ?,   ?,           ?)
+                       VALUES (?1, ?2, ?3, ?4, ?5, IIF((SELECT MIN(deleted) FROM msgs
+                               WHERE rfc724_mid=?2 OR pre_rfc724_mid=?2), '', ?6))
                        ON CONFLICT(transport_id, folder, uid, uidvalidity)
                        DO UPDATE SET rfc724_mid=excluded.rfc724_mid,
                                      target=excluded.target",
