@@ -1078,6 +1078,11 @@ SELECT id, rfc724_mid, pre_rfc724_mid, timestamp, ?, 1 FROM msgs WHERE chat_id=?
     ///
     /// To get more verbose summary for a contact, including its key fingerprint, use [`Contact::get_encrinfo`].
     pub async fn get_encryption_info(self, context: &Context) -> Result<String> {
+        let chat = Chat::load_from_db(context, self).await?;
+        if chat.typ == Chattype::Group && chat.grpid.is_empty() {
+            return Ok(stock_str::encr_none(context));
+        }
+
         let mut ret = stock_str::messages_are_e2ee(context) + "\n";
 
         for &contact_id in get_chat_contacts(context, self)

@@ -2842,6 +2842,18 @@ CREATE TABLE smtp_failure (
         .await?;
     }
 
+    inc_and_check(&mut migration_version, 172)?;
+    if dbversion < migration_version {
+        // Migrated mailing lists have no members and only an avatar as param.
+        sql.execute_migration(
+            "UPDATE chats SET grpid=''
+             WHERE type=120 AND param GLOB 'i=*'
+             AND NOT EXISTS (SELECT 1 FROM chats_contacts WHERE chat_id=chats.id)",
+            migration_version,
+        )
+        .await?;
+    }
+
     let new_version = sql
         .get_raw_config_int(VERSION_CFG)
         .await?
