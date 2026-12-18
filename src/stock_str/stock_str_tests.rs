@@ -67,10 +67,9 @@ async fn test_stock_system_msg_add_member_by_me() {
     let mut tcm = TestContextManager::new();
     let t = &tcm.alice().await;
     let contact_id = t.add_or_lookup_contact_id(&tcm.bob().await).await;
-    contact_id.set_name(t, "Bob").await.unwrap();
     assert_eq!(
         msg_add_member_local(t, contact_id, ContactId::SELF).await,
-        "You added member Bob."
+        "You added member bob@example.net."
     )
 }
 
