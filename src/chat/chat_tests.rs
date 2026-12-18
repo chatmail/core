@@ -809,12 +809,12 @@ async fn test_add_remove_contact_for_single() {
     assert_eq!(get_chat_contacts(&ctx, chat.id).await.unwrap().len(), 1);
 
     // adding or removing contacts from single chats result in an error
-    let claire = ctx.add_or_lookup_contact_id(&tcm.charlie().await).await;
-    let added = add_contact_to_chat_ext(&ctx, Nosync, chat.id, claire, false).await;
+    let charlie = ctx.add_or_lookup_contact_id(&tcm.charlie().await).await;
+    let added = add_contact_to_chat_ext(&ctx, Nosync, chat.id, charlie, false).await;
     assert!(added.is_err());
     assert_eq!(get_chat_contacts(&ctx, chat.id).await.unwrap().len(), 1);
 
-    let removed = remove_contact_from_chat(&ctx, chat.id, claire).await;
+    let removed = remove_contact_from_chat(&ctx, chat.id, charlie).await;
     assert!(removed.is_err());
     assert_eq!(get_chat_contacts(&ctx, chat.id).await.unwrap().len(), 1);
 
