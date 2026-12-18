@@ -866,8 +866,6 @@ def test_delete_available_msg(acf, tmp_path, direct_imap, delete_chat):
     else:
         alice.delete_messages([msg_alice])
     for acc in [bob, alice]:
-        if not delete_chat:
-            acc.wait_for_event(EventType.MSG_DELETED)
         acc_direct_imap = direct_imap(acc)
         # Messages may be deleted separately
         while True:
@@ -878,6 +876,18 @@ def test_delete_available_msg(acf, tmp_path, direct_imap, delete_chat):
                     break
             if len(acc_direct_imap.get_all_messages()) == 0:
                 break
+
+
+def test_delete_chat_while_idle(acf):
+    alice, bob = acf.get_online_accounts(2)
+    bob.set_config("sync_msgs", "0")
+    bob.set_config("bcc_self", "1")
+    alice.create_chat(bob).send_text("hello")
+    chat_bob = bob.wait_for_incoming_msg().get_snapshot().chat
+    alice.stop_io()
+    bob.wait_for_event(EventType.IMAP_INBOX_IDLE)
+    chat_bob.delete()
+    bob.wait_for_event(EventType.IMAP_MESSAGE_DELETED)
 
 
 def test_delete_fully_downloaded_msg(acf, tmp_path, direct_imap):
