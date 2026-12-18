@@ -65,38 +65,38 @@ async fn test_stock_system_msg_simple() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_stock_system_msg_add_member_by_me() {
     let mut tcm = TestContextManager::new();
-    let t = &tcm.fiona().await;
-    let alice_contact_id = t.add_or_lookup_contact_id(&tcm.alice().await).await;
-    alice_contact_id.set_name(t, "Alice").await.unwrap();
+    let t = &tcm.alice().await;
+    let contact_id = t.add_or_lookup_contact_id(&tcm.bob().await).await;
+    contact_id.set_name(t, "Bob").await.unwrap();
     assert_eq!(
-        msg_add_member_local(t, alice_contact_id, ContactId::SELF).await,
-        "You added member Alice."
+        msg_add_member_local(t, contact_id, ContactId::SELF).await,
+        "You added member Bob."
     )
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_stock_system_msg_add_member_by_me_with_displayname() {
     let mut tcm = TestContextManager::new();
-    let t = &tcm.fiona().await;
-    let alice_contact_id = t.add_or_lookup_contact_id(&tcm.alice().await).await;
-    alice_contact_id.set_name(t, "Alice").await.unwrap();
+    let t = &tcm.alice().await;
+    let contact_id = t.add_or_lookup_contact_id(&tcm.bob().await).await;
+    contact_id.set_name(t, "Bob").await.unwrap();
     assert_eq!(
-        msg_add_member_local(t, alice_contact_id, ContactId::SELF).await,
-        "You added member Alice."
+        msg_add_member_local(t, contact_id, ContactId::SELF).await,
+        "You added member Bob."
     );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_stock_system_msg_add_member_by_other_with_displayname() {
     let mut tcm = TestContextManager::new();
-    let t = &tcm.fiona().await;
-    let alice_contact_id = t.add_or_lookup_contact_id(&tcm.alice().await).await;
-    alice_contact_id.set_name(t, "Alice").await.unwrap();
+    let t = &tcm.alice().await;
+    let charlie_contact_id = t.add_or_lookup_contact_id(&tcm.charlie().await).await;
+    charlie_contact_id.set_name(t, "Charlie").await.unwrap();
     let bob_contact_id = t.add_or_lookup_contact_id(&tcm.bob().await).await;
     bob_contact_id.set_name(t, "Bob").await.unwrap();
     assert_eq!(
-        msg_add_member_local(t, alice_contact_id, bob_contact_id).await,
-        "Member Alice added by Bob."
+        msg_add_member_local(t, charlie_contact_id, bob_contact_id).await,
+        "Member Charlie added by Bob."
     );
 }
 
