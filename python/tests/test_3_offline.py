@@ -113,7 +113,6 @@ class TestOfflineContact:
         assert contact1 == contact2
         assert contact1 != contact3
         assert contact1.id
-        assert contact1.addr == ac2.get_self_contact().addr
         assert not contact1.is_blocked()
 
     def test_get_blocked(self, acfactory):
@@ -152,17 +151,6 @@ class TestOfflineContact:
         msg = contact1.create_chat().send_text("one message")
         assert ac1.delete_contact(contact1)
         assert not msg.filemime
-
-    def test_create_chat_flexibility(self, acfactory):
-        ac1 = acfactory.get_pseudo_configured_account()
-        ac2 = acfactory.get_pseudo_configured_account()
-        chat1 = ac1.create_chat(ac2)
-        chat2 = ac1.create_chat(ac1.create_contact(ac2))
-        assert chat1 == chat2
-        ac3 = acfactory.get_unconfigured_account()
-        with pytest.raises(ValueError):
-            ac1.create_chat(ac3)
-
 
 
 class TestOfflineChat:

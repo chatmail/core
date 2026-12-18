@@ -271,13 +271,9 @@ class Account:
     def create_contact(self, obj) -> Contact:
         """create a (new) Contact or return an existing one.
 
-        :param obj: Account or Contact instance.
+        :param obj: Account instance.
         :returns: :class:`deltachat.contact.Contact` instance.
         """
-        if isinstance(obj, Contact):
-            if obj.account != self:
-                raise ValueError(f"account mismatch {obj}")
-            return obj
         if not isinstance(obj, Account):
             raise TypeError(f"don't know how to create contact for {obj!r}")
         if not obj.is_configured():
@@ -390,7 +386,7 @@ class Account:
         return (x for x in iter_array(dc_array, lambda x: Message.from_db(self, x)) if x is not None)
 
     def create_chat(self, obj) -> Chat:
-        """Create a single chat with Account or Contact."""
+        """Create a single chat with Account."""
         return self.create_contact(obj).create_chat()
 
     def create_group_chat(
