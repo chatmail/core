@@ -307,11 +307,8 @@ impl ChatId {
             ).await?;
 
         let chat_id = ChatId::new(u32::try_from(row_id)?);
-        let chat = Chat::load_from_db(context, chat_id).await?;
 
-        if chat.is_encrypted(context).await? {
-            chat_id.add_e2ee_notice(context, timestamp).await?;
-        }
+        chat_id.add_e2ee_notice(context, timestamp).await?;
 
         info!(
             context,
@@ -1081,11 +1078,6 @@ SELECT id, rfc724_mid, pre_rfc724_mid, timestamp, ?, 1 FROM msgs WHERE chat_id=?
     ///
     /// To get more verbose summary for a contact, including its key fingerprint, use [`Contact::get_encrinfo`].
     pub async fn get_encryption_info(self, context: &Context) -> Result<String> {
-        let chat = Chat::load_from_db(context, self).await?;
-        if !chat.is_encrypted(context).await? {
-            return Ok(stock_str::encr_none(context));
-        }
-
         let mut ret = stock_str::messages_are_e2ee(context) + "\n";
 
         for &contact_id in get_chat_contacts(context, self)
@@ -1452,16 +1444,8 @@ impl Chat {
             return Ok(Some(get_device_icon(context).await?));
         } else if self.is_self_talk() {
             return Ok(Some(get_saved_messages_icon(context).await?));
-        } else if !self.is_encrypted(context).await? {
-            // This is an unencrypted chat, show a special avatar that marks it as such.
-            return Ok(Some(get_abs_path(
-                context,
-                Path::new(&get_unencrypted_icon(context).await?),
-            )));
         } else if self.typ == Chattype::Single {
             // For single chats, we always use the same avatar as for the contact
-            // This is before the `self.is_encrypted()` check, because that function
-            // has two database calls, i.e. it's slow
             let contacts = get_chat_contacts(context, self.id).await?;
             if let Some(contact_id) = contacts.first() {
                 let contact = Contact::get_by_id(context, *contact_id).await?;
@@ -1549,41 +1533,6 @@ impl Chat {
     /// This means a message has been sent to it and it _not_ only exists on the users device.
     pub fn is_promoted(&self) -> bool {
         !self.is_unpromoted()
-    }
-
-    /// Returns true if the chat is encrypted.
-    pub async fn is_encrypted(&self, context: &Context) -> Result<bool> {
-        let is_encrypted = self.is_self_talk()
-            || match self.typ {
-                Chattype::Single => {
-                    match context
-                        .sql
-                        .query_row_optional(
-                            "SELECT cc.contact_id, c.fingerprint<>''
-                             FROM chats_contacts cc LEFT JOIN contacts c
-                                 ON c.id=cc.contact_id
-                             WHERE cc.chat_id=?
-                            ",
-                            (self.id,),
-                            |row| {
-                                let id: ContactId = row.get(0)?;
-                                let is_key: bool = row.get(1)?;
-                                Ok((id, is_key))
-                            },
-                        )
-                        .await?
-                    {
-                        Some((id, is_key)) => is_key || id == ContactId::DEVICE,
-                        None => true,
-                    }
-                }
-                Chattype::Group => {
-                    // Do not encrypt ad-hoc groups.
-                    !self.grpid.is_empty()
-                }
-                Chattype::OutBroadcast | Chattype::InBroadcast => true,
-            };
-        Ok(is_encrypted)
     }
 
     /// Returns true if location streaming is enabled in the chat.
@@ -1893,45 +1842,27 @@ impl Chat {
 
     /// Sends a `SyncAction` synchronising chat contacts to other devices.
     pub(crate) async fn sync_contacts(&self, context: &Context) -> Result<()> {
-        if self.is_encrypted(context).await? {
-            let self_fp = self_fingerprint(context).await?;
-            let fingerprint_addrs = context
-                .sql
-                .query_map_vec(
-                    "SELECT c.id, c.fingerprint, c.addr
+        let self_fp = self_fingerprint(context).await?;
+        let fingerprint_addrs = context
+            .sql
+            .query_map_vec(
+                "SELECT c.id, c.fingerprint, c.addr
                      FROM contacts c INNER JOIN chats_contacts cc
                      ON c.id=cc.contact_id
                      WHERE cc.chat_id=? AND cc.add_timestamp >= cc.remove_timestamp",
-                    (self.id,),
-                    |row| {
-                        if row.get::<_, ContactId>(0)? == ContactId::SELF {
-                            return Ok((self_fp.to_string(), String::new()));
-                        }
-                        let fingerprint = row.get(1)?;
-                        let addr = row.get(2)?;
-                        Ok((fingerprint, addr))
-                    },
-                )
-                .await?;
-            self.sync(context, SyncAction::SetPgpContacts(fingerprint_addrs))
-                .await?;
-        } else {
-            let addrs = context
-                .sql
-                .query_map_vec(
-                    "SELECT c.addr \
-                    FROM contacts c INNER JOIN chats_contacts cc \
-                    ON c.id=cc.contact_id \
-                    WHERE cc.chat_id=? AND cc.add_timestamp >= cc.remove_timestamp",
-                    (self.id,),
-                    |row| {
-                        let addr: String = row.get(0)?;
-                        Ok(addr)
-                    },
-                )
-                .await?;
-            self.sync(context, SyncAction::SetContacts(addrs)).await?;
-        }
+                (self.id,),
+                |row| {
+                    if row.get::<_, ContactId>(0)? == ContactId::SELF {
+                        return Ok((self_fp.to_string(), String::new()));
+                    }
+                    let fingerprint = row.get(1)?;
+                    let addr = row.get(2)?;
+                    Ok((fingerprint, addr))
+                },
+            )
+            .await?;
+        self.sync(context, SyncAction::SetPgpContacts(fingerprint_addrs))
+            .await?;
         Ok(())
     }
 
@@ -2306,10 +2237,7 @@ impl ChatIdBlocked {
             .await?;
 
         let chat = Chat::load_from_db(context, chat_id).await?;
-        if chat.is_encrypted(context).await?
-            && !chat.param.exists(Param::Devicetalk)
-            && !chat.param.exists(Param::Selftalk)
-        {
+        if !chat.param.exists(Param::Devicetalk) && !chat.param.exists(Param::Selftalk) {
             chat_id.add_e2ee_notice(context, now).await?;
         }
 
@@ -2591,7 +2519,6 @@ async fn prepare_send_msg(
     if msg.state == MessageState::Undefined
         // Legacy SecureJoin "v*-request" messages are unencrypted.
         && msg.param.get_cmd() != SystemMessage::SecurejoinMessage
-        && chat.is_encrypted(context).await?
     {
         msg.param.set_int(Param::GuaranteeE2ee, 1);
         if !msg.id.is_unset() {
@@ -3676,16 +3603,10 @@ pub(crate) async fn add_contact_to_chat_ext(
         chat.typ != Chattype::OutBroadcast || contact_id != ContactId::SELF,
         "Cannot add SELF to broadcast channel."
     );
-    match chat.is_encrypted(context).await? {
-        true => ensure!(
-            contact.is_key_contact(),
-            "Only key-contacts can be added to encrypted chats"
-        ),
-        false => ensure!(
-            !contact.is_key_contact(),
-            "Only address-contacts can be added to unencrypted chats"
-        ),
-    }
+    ensure!(
+        contact.is_key_contact(),
+        "Only key-contacts can be added to chats"
+    );
 
     if !chat.is_self_in_chat(context).await? {
         context.emit_event(EventType::ErrorSelfNotInGroup(
@@ -4852,48 +4773,6 @@ pub(crate) async fn update_msg_text_and_timestamp(
     Ok(())
 }
 
-/// Set chat contacts by their addresses creating the corresponding contacts if necessary.
-async fn set_contacts_by_addrs(context: &Context, id: ChatId, addrs: &[String]) -> Result<()> {
-    let chat = Chat::load_from_db(context, id).await?;
-    ensure!(
-        !chat.is_encrypted(context).await?,
-        "Cannot add address-contacts to encrypted chat {id}"
-    );
-    ensure!(
-        chat.typ == Chattype::OutBroadcast,
-        "{id} is not a broadcast list",
-    );
-    let mut contacts = BTreeSet::new();
-    for addr in addrs {
-        let contact_addr = ContactAddress::new(addr)?;
-        let contact = Contact::add_or_lookup(context, "", &contact_addr, Origin::Hidden)
-            .await?
-            .0;
-        contacts.insert(contact);
-    }
-    let contacts_old = BTreeSet::<ContactId>::from_iter(get_chat_contacts(context, id).await?);
-    if contacts == contacts_old {
-        return Ok(());
-    }
-    context
-        .sql
-        .transaction(move |transaction| {
-            transaction.execute("DELETE FROM chats_contacts WHERE chat_id=?", (id,))?;
-
-            // We do not care about `add_timestamp` column
-            // because timestamps are not used for broadcast channels.
-            let mut statement = transaction
-                .prepare("INSERT INTO chats_contacts (chat_id, contact_id) VALUES (?, ?)")?;
-            for contact_id in &contacts {
-                statement.execute((id, contact_id))?;
-            }
-            Ok(())
-        })
-        .await?;
-    context.emit_event(EventType::ChatModified(id));
-    Ok(())
-}
-
 /// Set chat contacts by their fingerprints creating the corresponding contacts if necessary.
 ///
 /// `fingerprint_addrs` is a list of pairs of fingerprint and address.
@@ -4903,10 +4782,6 @@ async fn set_contacts_by_fingerprints(
     fingerprint_addrs: &[(String, String)],
 ) -> Result<()> {
     let chat = Chat::load_from_db(context, id).await?;
-    ensure!(
-        chat.is_encrypted(context).await?,
-        "Cannot add key-contacts to unencrypted chat {id}"
-    );
     ensure!(
         matches!(chat.typ, Chattype::Group | Chattype::OutBroadcast),
         "{id} is not a group or broadcast",
@@ -4983,6 +4858,8 @@ pub(crate) enum SyncAction {
     CreateGroupEncrypted(String),
     Rename(String),
     /// Set chat contacts by their addresses.
+    ///
+    /// Deprecated, ignored when received.
     SetContacts(Vec<String>),
     /// Set chat contacts by their fingerprints.
     ///
@@ -5098,7 +4975,10 @@ impl Context {
             SyncAction::SetDescription(to) => {
                 set_chat_description_ext(self, Nosync, chat_id, to).await
             }
-            SyncAction::SetContacts(addrs) => set_contacts_by_addrs(self, chat_id, addrs).await,
+            SyncAction::SetContacts(_addrs) => {
+                // Ignored, we don't have address-contacts anymore.
+                Ok(())
+            }
             SyncAction::SetPgpContacts(fingerprint_addrs) => {
                 set_contacts_by_fingerprints(self, chat_id, fingerprint_addrs).await
             }

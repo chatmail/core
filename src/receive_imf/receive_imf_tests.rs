@@ -2496,7 +2496,6 @@ async fn test_recv_outgoing_msg_before_securejoin() -> Result<()> {
     assert!(msg_a1.get_showpadlock());
     let chat_a1 = Chat::load_from_db(a1, msg_a1.chat_id).await?;
     assert_eq!(chat_a1.typ, Chattype::Single);
-    assert!(chat_a1.is_encrypted(a1).await?);
 
     // Cannot send because a1 does not have Bob's key.
     assert!(!chat_a1.can_send(a1).await?);
@@ -2704,7 +2703,6 @@ async fn test_group_introduction_no_gossip() -> Result<()> {
     assert_eq!(chat.typ, Chattype::Group);
     assert_eq!(chat.blocked, Blocked::Request);
     assert_eq!(chat.name, "Group!");
-    assert!(chat.is_encrypted(bob).await.unwrap());
 
     let contacts = get_chat_contacts(bob, chat.id).await?;
     assert_eq!(contacts.len(), 2);

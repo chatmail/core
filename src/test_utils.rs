@@ -940,14 +940,6 @@ ORDER BY id"
         contact_id
     }
 
-    /// Returns the [`Contact`] for the other [`TestContext`], creating it if necessary.
-    pub async fn add_or_lookup_address_contact(&self, other: &TestContext) -> Contact {
-        let contact_id = self.add_or_lookup_address_contact_id(other).await;
-        let contact = Contact::get_by_id(&self.ctx, contact_id).await.unwrap();
-        assert_eq!(contact.is_key_contact(), false);
-        contact
-    }
-
     /// Returns the [`ContactId`] for the other [`TestContext`], creating it if necessary.
     pub async fn add_or_lookup_contact_id(&self, other: &TestContext) -> ContactId {
         let vcard = make_vcard(other, &[ContactId::SELF]).await.unwrap();
@@ -1028,17 +1020,6 @@ ORDER BY id"
     /// then creates a single chat with this contact.
     pub async fn create_chat(&self, other: &TestContext) -> Chat {
         let chat_id = self.create_chat_id(other).await;
-        Chat::load_from_db(self, chat_id).await.unwrap()
-    }
-
-    /// Creates or returns an existing single [`Chat`] with another account
-    /// by email address.
-    ///
-    /// This function can be used to create unencrypted chats.
-    pub async fn create_email_chat(&self, other: &TestContext) -> Chat {
-        let contact = self.add_or_lookup_address_contact(other).await;
-        let chat_id = ChatId::create_for_contact(self, contact.id).await.unwrap();
-
         Chat::load_from_db(self, chat_id).await.unwrap()
     }
 

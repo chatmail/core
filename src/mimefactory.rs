@@ -546,16 +546,10 @@ impl MimeFactory {
                 None
             };
 
-            let is_encrypted = if msg
+            let is_encrypted = !msg
                 .param
                 .get_bool(Param::ForcePlaintext)
-                .unwrap_or_default()
-            {
-                false
-            } else {
-                msg.param.get_bool(Param::GuaranteeE2ee).unwrap_or_default()
-                    || chat.is_encrypted(context).await?
-            };
+                .unwrap_or_default();
 
             let mut keys = Vec::new();
             let mut missing_key_addresses = BTreeSet::new();

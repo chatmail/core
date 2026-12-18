@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::*;
-use crate::chat::{Chat, create_broadcast, create_group, get_chat_contacts};
+use crate::chat::{create_broadcast, create_group, get_chat_contacts};
 use crate::imap::ServerMetadata;
 use crate::mimeparser::SystemMessage;
 use crate::qr::check_qr;
@@ -26,8 +26,6 @@ async fn test_maybe_send_stats() -> Result<()> {
     let msg = get_chat_msg(alice, chat_id, 0, 2).await;
     assert_eq!(msg.get_info_type(), SystemMessage::ChatE2ee);
 
-    let chat = Chat::load_from_db(alice, chat_id).await?;
-    assert!(chat.is_encrypted(alice).await?);
     let contacts = get_chat_contacts(alice, chat_id).await?;
     assert_eq!(contacts.len(), 1);
     let msg = get_chat_msg(alice, chat_id, 1, 2).await;
