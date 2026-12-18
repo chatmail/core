@@ -62,7 +62,7 @@ def test_db_busy_error(acfactory):
         elif report_type == ReportType.message_echo:
             continue
         else:
-            raise ValueError(f"{addr} unknown report type {report_type}, args={report_args}")
+            raise ValueError(f"{replier.addr} unknown report type {report_type}, args={report_args}")
         alive_count -= 1
         replier.log("shutting down")
         replier.account.shutdown()
