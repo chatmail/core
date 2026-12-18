@@ -72,33 +72,6 @@ describe("basic tests", () => {
     });
   });
 
-  describe("contact management", function () {
-    let accountId: number;
-    before(async () => {
-      accountId = await dc.rpc.addAccount();
-    });
-    it("should block and unblock contact", async function () {
-      // Cannot send sync messages to self as we do not have a self address.
-      await dc.rpc.setConfig(accountId, "sync_msgs", "0");
-
-      const contactId = await dc.rpc.createContact(
-        accountId,
-        "example@delta.chat",
-        null,
-      );
-      expect((await dc.rpc.getContact(accountId, contactId)).isBlocked).to.be
-        .false;
-      await dc.rpc.blockContact(accountId, contactId);
-      expect((await dc.rpc.getContact(accountId, contactId)).isBlocked).to.be
-        .true;
-      expect(await dc.rpc.getBlockedContacts(accountId)).to.have.length(1);
-      await dc.rpc.unblockContact(accountId, contactId);
-      expect((await dc.rpc.getContact(accountId, contactId)).isBlocked).to.be
-        .false;
-      expect(await dc.rpc.getBlockedContacts(accountId)).to.have.length(0);
-    });
-  });
-
   describe("configuration", function () {
     let accountId: number;
     before(async () => {

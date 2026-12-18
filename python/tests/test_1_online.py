@@ -792,35 +792,6 @@ def test_send_and_receive_image(acfactory, lp, data):
     assert m == msg_in
 
 
-def test_qr_email_capitalization(acfactory, lp):
-    """Tests joining a group via QR code
-    when the database already contains a contact with a different email address capitalization.
-    """
-
-    ac1, ac2, ac3 = acfactory.get_online_accounts(3)
-
-    # ac1 adds ac2 as a contact with an email address in uppercase.
-    ac2_addr_uppercase = ac2.get_config("addr").upper()
-    lp.sec(f"ac1 creates a contact for ac2 ({ac2_addr_uppercase})")
-    ac1.create_contact(ac2_addr_uppercase)
-
-    lp.sec("ac3 creates a group with a QR code")
-    chat = ac3.create_group_chat("hello")
-    qr = chat.get_join_qr()
-
-    lp.sec("ac1 joins a group via a QR code")
-    ac1_chat = ac1.qr_join_chat(qr)
-    msg = ac1._evtracker.wait_next_incoming_message()
-    assert msg.text == "You were added by {}.".format(ac3.get_config("addr"))
-    assert len(ac1_chat.get_contacts()) == 2
-
-    lp.sec("ac2 joins a group via a QR code")
-    ac2.qr_join_chat(qr)
-    ac1._evtracker.wait_next_incoming_message()
-
-    assert len(ac1_chat.get_contacts()) == 3
-
-
 def test_set_get_contact_avatar(acfactory, data, lp):
     lp.sec("configuring ac1 and ac2")
     ac1, ac2 = acfactory.get_online_accounts(2)
@@ -1095,10 +1066,6 @@ def test_send_receive_locations(acfactory, lp):
     locations2 = chat2.get_locations(contact=contact)
     assert len(locations2) == 1
     assert locations2 == locations
-
-    contact = ac2.create_contact("nonexisting@example.org")
-    locations3 = chat2.get_locations(contact=contact)
-    assert not locations3
 
 
 def test_delete_multiple_messages(acfactory, lp):

@@ -4997,14 +4997,13 @@ impl Context {
     pub(crate) async fn sync_alter_chat(&self, id: &SyncId, action: &SyncAction) -> Result<()> {
         let chat_id = match id {
             SyncId::ContactAddr(addr) => {
-                if let SyncAction::Rename(to) = action {
-                    Contact::create_ext(self, Nosync, to, addr).await?;
-                    return Ok(());
-                }
                 let addr = ContactAddress::new(addr).context("Invalid address")?;
                 let (contact_id, _) =
                     Contact::add_or_lookup(self, "", &addr, Origin::Hidden).await?;
                 match action {
+                    SyncAction::Rename(to) => {
+                        return contact_id.set_name_ext(self, Nosync, to).await;
+                    }
                     SyncAction::Block => {
                         return contact::set_blocked(self, Nosync, contact_id, true).await;
                     }

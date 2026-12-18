@@ -1,6 +1,9 @@
 use super::*;
 use crate::message::Message;
-use crate::{EventType, test_utils::TestContext};
+use crate::{
+    EventType,
+    test_utils::{TestContext, TestContextManager},
+};
 
 #[test]
 fn test_maybe_add_file() {
@@ -106,15 +109,17 @@ async fn test_housekeeping_db_closed() {
 /// `hidden` flag is set.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_housekeeping_dont_delete_drafts() {
-    let t = TestContext::new_alice().await;
+    let mut tcm = TestContextManager::new();
+    let t = &tcm.alice().await;
+    let bob = &tcm.bob().await;
 
-    let chat = t.create_chat_with_contact("bob", "bob@example.com").await;
+    let chat = t.create_chat(bob).await;
     let mut new_draft = Message::new_text("This is my draft".to_string());
-    chat.id.set_draft(&t, Some(&mut new_draft)).await.unwrap();
+    chat.id.set_draft(t, Some(&mut new_draft)).await.unwrap();
 
-    housekeeping(&t).await.unwrap();
+    housekeeping(t).await.unwrap();
 
-    let loaded_draft = chat.id.get_draft(&t).await.unwrap();
+    let loaded_draft = chat.id.get_draft(t).await.unwrap();
     assert_eq!(loaded_draft.unwrap().text, "This is my draft");
 }
 

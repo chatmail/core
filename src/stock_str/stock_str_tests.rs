@@ -3,7 +3,7 @@ use num_traits::ToPrimitive;
 use super::*;
 use crate::chat::delete_and_reset_all_device_msgs;
 use crate::chatlist::Chatlist;
-use crate::test_utils::TestContext;
+use crate::test_utils::{TestContext, TestContextManager};
 
 #[test]
 fn test_enum_mapping() {
@@ -64,40 +64,38 @@ async fn test_stock_system_msg_simple() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_stock_system_msg_add_member_by_me() {
-    let t = TestContext::new().await;
-    let alice_contact_id = Contact::create(&t, "Alice", "alice@example.org")
-        .await
-        .expect("failed to create contact");
+    let mut tcm = TestContextManager::new();
+    let t = &tcm.alice().await;
+    let contact_id = t.add_or_lookup_contact_id(&tcm.bob().await).await;
     assert_eq!(
-        msg_add_member_local(&t, alice_contact_id, ContactId::SELF).await,
-        "You added member Alice."
+        msg_add_member_local(t, contact_id, ContactId::SELF).await,
+        "You added member bob@example.net."
     )
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_stock_system_msg_add_member_by_me_with_displayname() {
-    let t = TestContext::new().await;
-    let alice_contact_id = Contact::create(&t, "Alice", "alice@example.org")
-        .await
-        .expect("failed to create contact");
+    let mut tcm = TestContextManager::new();
+    let t = &tcm.alice().await;
+    let contact_id = t.add_or_lookup_contact_id(&tcm.bob().await).await;
+    contact_id.set_name(t, "Bob").await.unwrap();
     assert_eq!(
-        msg_add_member_local(&t, alice_contact_id, ContactId::SELF).await,
-        "You added member Alice."
+        msg_add_member_local(t, contact_id, ContactId::SELF).await,
+        "You added member Bob."
     );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_stock_system_msg_add_member_by_other_with_displayname() {
-    let t = TestContext::new().await;
-    let alice_contact_id = Contact::create(&t, "Alice", "alice@example.org")
-        .await
-        .expect("Failed to create contact Alice");
-    let bob_contact_id = Contact::create(&t, "Bob", "bob@example.com")
-        .await
-        .expect("failed to create bob");
+    let mut tcm = TestContextManager::new();
+    let t = &tcm.alice().await;
+    let charlie_contact_id = t.add_or_lookup_contact_id(&tcm.charlie().await).await;
+    charlie_contact_id.set_name(t, "Charlie").await.unwrap();
+    let bob_contact_id = t.add_or_lookup_contact_id(&tcm.bob().await).await;
+    bob_contact_id.set_name(t, "Bob").await.unwrap();
     assert_eq!(
-        msg_add_member_local(&t, alice_contact_id, bob_contact_id).await,
-        "Member Alice added by Bob."
+        msg_add_member_local(t, charlie_contact_id, bob_contact_id).await,
+        "Member Charlie added by Bob."
     );
 }
 
