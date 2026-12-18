@@ -294,6 +294,7 @@ async fn test_unencrypted_chats_migration_single_chat() -> Result<()> {
         chat.why_cant_send(t).await?,
         Some(chat::CantSendReason::MissingKey)
     );
+    assert_eq!(chat.id.get_encryption_info(t).await?, "No encryption.");
 
     Ok(())
 }

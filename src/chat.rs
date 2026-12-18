@@ -28,7 +28,6 @@ use crate::ephemeral::{Timer as EphemeralTimer, start_chat_ephemeral_timers};
 use crate::events::EventType;
 use crate::key::{Fingerprint, self_fingerprint};
 use crate::log::{LogExt, warn};
-use crate::logged_debug_assert;
 use crate::message::{self, Message, MessageState, MsgId, Viewtype};
 use crate::mimefactory::MimeFactory;
 use crate::mimeparser::SystemMessage;
@@ -1092,15 +1091,10 @@ SELECT id, rfc724_mid, pre_rfc724_mid, timestamp, ?, 1 FROM msgs WHERE chat_id=?
         {
             let contact = Contact::get_by_id(context, contact_id).await?;
             let name = contact.get_display_name();
-            logged_debug_assert!(
-                context,
-                contact.is_key_contact(),
-                "get_encryption_info: contact {contact_id} is not a key-contact."
-            );
-            let fingerprint = contact
-                .fingerprint()
-                .context("Contact does not have a fingerprint in encrypted chat")?
-                .human_readable();
+            let Some(fingerprint) = contact.fingerprint() else {
+                return Ok(stock_str::encr_none(context));
+            };
+            let fingerprint = fingerprint.human_readable();
             if let Some(public_key) = contact.public_key(context).await? {
                 if let Some(relay_addrs) = addresses_from_public_key(&public_key) {
                     let relays = relay_addrs.join(",");
