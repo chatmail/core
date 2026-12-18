@@ -22,7 +22,7 @@ use pgp::types::{
     CompressionAlgorithm, ExpirationDuration, Imprint, KeyDetails, KeyVersion, Password,
     SignedUser, SigningKey as _, StringToKey,
 };
-use rand_old::{Rng as _, thread_rng};
+use rand::RngExt as _;
 use sha2::Sha256;
 
 use crate::configure::MAX_RELAYS;
@@ -89,7 +89,7 @@ pub(crate) fn create_keypair(addr: EmailAddress) -> Result<SignedSecretKey> {
         .build()
         .context("failed to build key parameters")?;
 
-    let mut rng = thread_rng();
+    let mut rng = rand::rng();
     let secret_key = key_params
         .generate(&mut rng)
         .context("Failed to generate the key")?;
@@ -227,7 +227,7 @@ pub fn pk_encrypt(
     seipd_version: SeipdVersion,
 ) -> Result<String> {
     tokio::task::block_in_place(|| {
-        let mut rng = thread_rng();
+        let mut rng = rand::rng();
 
         let pkeys = public_keys_for_encryption
             .iter()
@@ -356,7 +356,7 @@ pub fn symm_encrypt_message(
         let shared_secret = Password::from(shared_secret);
 
         let msg = MessageBuilder::from_bytes("", plain);
-        let mut rng = thread_rng();
+        let mut rng = rand::rng();
         let mut salt = [0u8; 8];
         rng.fill(&mut salt[..]);
         let s2k = StringToKey::Salted {

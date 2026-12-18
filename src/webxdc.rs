@@ -1004,7 +1004,7 @@ impl Message {
         let fingerprint = self_fingerprint(context).await?;
         let data = format!("{}-{}", fingerprint, self.rfc724_mid);
         let hash = Sha256::digest(data.as_bytes());
-        Ok(format!("{hash:x}"))
+        Ok(hex::encode(hash))
     }
 
     /// Get link attached to an info message.

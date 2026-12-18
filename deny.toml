@@ -5,13 +5,6 @@ exclude-dev = true
 
 [advisories]
 ignore = [
-    # Timing attack on RSA.
-    # Delta Chat does not use RSA for new keys
-    # and this requires precise measurement of the decryption time by the attacker.
-    # There is no fix at the time of writing this (2023-11-28).
-    # <https://rustsec.org/advisories/RUSTSEC-2023-0071>
-    "RUSTSEC-2023-0071",
-
     # Minor issue in curve25519-dalek with AVX-512 backend.
     # <https://rustsec.org/advisories/RUSTSEC-2026-0620>
     # curve25519-dalek is a transitive dependency of rPGP.
@@ -94,11 +87,6 @@ ignore = [
     # <https://rustsec.org/advisories/RUSTSEC-2026-0491>
     "RUSTSEC-2026-0491",
 
-    # Timing side channel in ml-dsa dependency of rPGP.
-    # We enable PQC for encryption rather than signatures.
-    # <https://rustsec.org/advisories/RUSTSEC-2025-0144>
-    "RUSTSEC-2025-0144",
-
     # Timing side channels in crypto-bigint 0.5.5, fixed only in 0.7.6.
     # rPGP 0.21 depends on elliptic-curve 0.13 and cx448 0.1,
     # which require crypto-bigint^0.5.
@@ -130,7 +118,6 @@ skip = [
      { name = "hashbrown", version = "0.16.1" },
      { name = "heck", version = "0.4.1" },
      { name = "http", version = "0.2.12" },
-     { name = "hybrid-array", version = "0.2.3" },
      { name = "linux-raw-sys", version = "0.4.14" },
      { name = "lru", version = "0.12.5" },
      { name = "miniz_oxide", version = "0.8.8" },
@@ -142,7 +129,6 @@ skip = [
      { name = "r-efi", version = "5.2.0" },
      { name = "rustix", version = "0.38.44" },
      { name = "rustls-webpki", version = "0.102.8" },
-     { name = "serdect", version = "0.2.0" },
      { name = "snafu-derive", version = "0.8.5" },
      { name = "snafu", version = "0.8.5" },
      { name = "socket2", version = "0.5.9" },
