@@ -18,6 +18,7 @@
 //! In the special case of backup import, we want to ratchet the key all the way to the current time
 //! because backup may be old. [Autocrypt2Tsk::ratchet_to] does this and deletes many keys at once.
 //! If the user imports a backup with the wrong clock, they will have to fix the clock and import again.
+use crate::imap::MAX_RELAY_RETENTION;
 use crate::key;
 use crate::key::DcKey;
 use crate::log::warn;
@@ -79,16 +80,6 @@ const DAY: u32 = 24 * 3600;
 /// 10 days as specified in
 /// <https://www.ietf.org/archive/id/draft-autocrypt-openpgp-v2-cert-03.html#name-timing-of-secret-key-destru>
 const MAX_LATENCY: u32 = 10 * DAY;
-
-/// Maximum time the mail is stored on a chatmail relay.
-///
-/// Used for conservative estimate of last_checked from
-/// <https://www.ietf.org/archive/id/draft-autocrypt-openpgp-v2-cert-03.html#name-timing-of-secret-key-destru>
-/// assuming we have not fetched any transport for 20 days.
-///
-/// Chatmail relays keep messages for at most 20 days after receiving,
-/// so anything we have not fetched is already deleted.
-const MAX_RELAY_RETENTION: u32 = 20 * DAY;
 
 /// Primary key type.
 const KEY_TYPE: pgp::composed::KeyType = pgp::composed::KeyType::MlDsa65Ed25519;
@@ -351,6 +342,7 @@ impl Autocrypt2Tsk {
             bail!("Failed to ratchet the key after 1000 steps");
         }
 
+        // Conservative estimate of relay retention after backup import.
         let last_checked =
             PgpTimestamp::from_secs(now.as_secs().saturating_sub(MAX_RELAY_RETENTION));
 
@@ -839,8 +831,9 @@ pub async fn housekeeping(context: &Context, now: PgpTimestamp) -> Result<()> {
         return Ok(());
     }
 
-    let last_checked = PgpTimestamp::from_secs(now.as_secs().saturating_sub(MAX_RELAY_RETENTION));
-    let modified = autocrypt2_tsk.maybe_destroy_old_subkey(last_checked);
+    let last_checked = crate::imap::last_checked(context, i64::from(now.as_secs())).await?;
+    let modified = autocrypt2_tsk
+        .maybe_destroy_old_subkey(PgpTimestamp::from_secs(u32::try_from(last_checked)?));
     autocrypt2_tsk.truncate();
 
     if !modified {
