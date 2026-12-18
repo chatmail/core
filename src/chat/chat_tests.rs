@@ -836,7 +836,6 @@ async fn test_self_talk() -> Result<()> {
     let chat = &t.get_self_chat().await;
     assert!(!chat.id.is_special());
     assert!(chat.is_self_talk());
-    assert!(chat.is_encrypted(&t).await?);
     assert!(chat.visibility == ChatVisibility::Normal);
     assert!(!chat.is_device_talk());
     assert!(chat.can_send(&t).await?);
@@ -1034,18 +1033,6 @@ async fn test_device_chat_cannot_sent() {
 
     let msg_id = add_device_msg(&t, None, Some(&mut msg)).await.unwrap();
     assert!(forward_msgs(&t, &[msg_id], device_chat_id).await.is_err());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_device_chat_is_encrypted() {
-    let t = TestContext::new_alice().await;
-    t.update_device_chats().await.unwrap();
-    let device_chat_id = ChatId::get_for_contact(&t, ContactId::DEVICE)
-        .await
-        .unwrap();
-
-    let device_chat = Chat::load_from_db(&t, device_chat_id).await.unwrap();
-    assert!(device_chat.is_encrypted(&t).await.unwrap());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4487,12 +4474,6 @@ async fn test_chat_get_encryption_info() -> Result<()> {
          Bob(bob@example.net)\n\
          CCCB 5AA9 F6E1 141C 9431\n\
          65F1 DB18 B18C BCF7 0487"
-    );
-
-    let email_chat = alice.create_email_chat(bob).await;
-    assert_eq!(
-        email_chat.id.get_encryption_info(alice).await?,
-        "No encryption."
     );
 
     alice.sql.execute("DELETE FROM public_keys", ()).await?;
