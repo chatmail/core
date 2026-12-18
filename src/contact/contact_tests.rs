@@ -1253,6 +1253,10 @@ async fn test_name_changes() -> Result<()> {
     let bob_alice_contact = Contact::get_by_id(bob, bob_alice_id).await?;
     assert_eq!(bob_alice_contact.get_display_name(), "Renamed");
 
+    bob_alice_id.set_name(bob, "").await?;
+    let bob_alice_contact = Contact::get_by_id(bob, bob_alice_id).await?;
+    assert_eq!(bob_alice_contact.get_display_name(), "Renamed again");
+
     Ok(())
 }
 
