@@ -1,6 +1,8 @@
+import os
 import subprocess
 import time
 from email.utils import formatdate
+from pathlib import Path
 
 import pytest
 
@@ -67,6 +69,34 @@ def test_send_and_receive_message(alice_and_remote_bob) -> None:
 
     msg = alice.wait_for_incoming_msg()
     assert msg.get_snapshot().text == "hello"
+
+
+def test_send_attachment_to_old_core(alice_and_remote_bob, tmp_path) -> None:
+    """Test sending an attachment to old core."""
+    alice, alice_contact_bob, remote_eval = alice_and_remote_bob("2.50.0")
+
+    data = os.urandom(100)
+    path = tmp_path / "data.bin"
+    path.write_bytes(data)
+    alice_chat = alice_contact_bob.create_chat()
+    alice_chat.send_file(str(path))
+    received_file = remote_eval("bob.wait_for_incoming_msg().get_snapshot().file")
+    received_data = Path(received_file).read_bytes()
+    assert received_data == data
+
+
+def test_send_attachment_from_old_core(alice_and_remote_bob, tmp_path) -> None:
+    """Test sending an attachment from old core."""
+    alice, alice_contact_bob, remote_eval = alice_and_remote_bob("2.50.0")
+
+    data = os.urandom(100)
+    path = tmp_path / "data.bin"
+    path.write_bytes(data)
+    remote_eval("locals().update(bob_chat=bob_contact_alice.create_chat())")
+    remote_eval(f"bob_chat.send_file({str(path)!r})")
+    snapshot = alice.wait_for_incoming_msg().get_snapshot()
+    received_data = Path(snapshot.file).read_bytes()
+    assert received_data == data
 
 
 def test_old_core_mdn(alice_and_remote_bob) -> None:
