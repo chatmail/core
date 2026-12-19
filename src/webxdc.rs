@@ -6,7 +6,7 @@
 //! - `msg_id` - ID of the message in the `msgs` table
 //! - `update_item` - JSON representation of the status update
 //! - `uid` - "id" field of the update, used for deduplication
-//! - `resendable` - whether the update may be sent to others;
+//! - `sendable` - whether the update may be sent to others;
 //!   not set for subscribers' updates received by the broadcast channel owner,
 //!   so that the owner does not relay them
 //!
@@ -322,14 +322,14 @@ impl Context {
         from_id: ContactId,
     ) -> Result<Option<StatusUpdateSerial>> {
         let chat_type = Chat::load_from_db(self, instance.chat_id).await?.typ;
-        let resendable = from_id == ContactId::SELF || chat_type != Chattype::OutBroadcast;
+        let sendable = from_id == ContactId::SELF || chat_type != Chattype::OutBroadcast;
         let from_subscriber = match chat_type {
             Chattype::OutBroadcast => from_id != ContactId::SELF,
             Chattype::InBroadcast => from_id == ContactId::SELF,
             _ => false,
         };
         let Some(status_update_serial) = self
-            .write_status_update_inner(&instance.id, &status_update_item, timestamp, resendable)
+            .write_status_update_inner(&instance.id, &status_update_item, timestamp, sendable)
             .await?
         else {
             return Ok(None);
@@ -456,7 +456,7 @@ impl Context {
         instance_id: &MsgId,
         status_update_item: &StatusUpdateItem,
         timestamp: i64,
-        resendable: bool,
+        sendable: bool,
     ) -> Result<Option<StatusUpdateSerial>> {
         let uid = status_update_item.uid.as_deref();
         let status_update_item = serde_json::to_string(&status_update_item)?;
@@ -467,11 +467,11 @@ impl Context {
             )?;
             let rowid = t
                 .query_row(
-                    "INSERT INTO msgs_status_updates (msg_id, update_item, uid, resendable)
+                    "INSERT INTO msgs_status_updates (msg_id, update_item, uid, sendable)
                      VALUES(?, ?, ?, ?)
                      ON CONFLICT (uid) DO NOTHING
                      RETURNING id",
-                    (instance_id, status_update_item, uid, resendable),
+                    (instance_id, status_update_item, uid, sendable),
                     |row| {
                         let id: u32 = row.get(0)?;
                         Ok(id)
@@ -809,7 +809,7 @@ impl Context {
     ///
     /// * `(first, last)`: range of status update serials to send.
     ///
-    /// Only `resendable` updates are included, see module documentation.
+    /// Only `sendable` updates are included, see module documentation.
     #[expect(clippy::arithmetic_side_effects)]
     pub(crate) async fn render_webxdc_status_update_object(
         &self,
@@ -822,7 +822,7 @@ impl Context {
             .sql
             .query_map(
                 "SELECT id, update_item FROM msgs_status_updates \
-                 WHERE msg_id=? AND id>=? AND id<=? AND resendable ORDER BY id",
+                 WHERE msg_id=? AND id>=? AND id<=? AND sendable ORDER BY id",
                 (instance_msg_id, first, last),
                 |row| {
                     let id: StatusUpdateSerial = row.get(0)?;
