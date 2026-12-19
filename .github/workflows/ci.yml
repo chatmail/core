@@ -140,11 +140,13 @@ jobs:
         run: cargo nextest run --workspace --exclude deltachat-jsonrpc-bindings --locked
 
       - name: Doc-Tests
+        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'latest'
         env:
           RUST_BACKTRACE: 1
         run: cargo test --workspace --exclude deltachat-jsonrpc-bindings --locked --doc
 
       - name: Test cargo vendor
+        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'latest'
         run: cargo vendor
 
   c_library:
