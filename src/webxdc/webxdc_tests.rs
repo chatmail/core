@@ -424,6 +424,7 @@ async fn test_create_status_update_record() -> Result<()> {
             1640178619,
             true,
             ContactId::SELF,
+            false,
         )
         .await?
         .unwrap();
@@ -450,6 +451,7 @@ async fn test_create_status_update_record() -> Result<()> {
             1640178619,
             true,
             ContactId::SELF,
+            false,
         )
         .await?;
     assert_eq!(update_id1_duplicate, None);
@@ -487,6 +489,7 @@ async fn test_create_status_update_record() -> Result<()> {
             1640178619,
             true,
             ContactId::SELF,
+            false,
         )
         .await?
         .unwrap();
@@ -508,6 +511,7 @@ async fn test_create_status_update_record() -> Result<()> {
         1640178619,
         true,
         ContactId::SELF,
+        false,
     )
     .await?;
     assert_eq!(
@@ -824,7 +828,7 @@ async fn test_render_webxdc_status_update_object() -> Result<()> {
     chat_id.set_draft(&t, Some(&mut instance)).await?;
     let (first, last) = (StatusUpdateSerial(1), StatusUpdateSerial::MAX);
     assert_eq!(
-        t.render_webxdc_status_update_object(instance.id, first, last, None)
+        t.render_webxdc_status_update_object(instance.id, first, last, None, true)
             .await?,
         (None, StatusUpdateSerial(u32::MAX))
     );
@@ -832,7 +836,7 @@ async fn test_render_webxdc_status_update_object() -> Result<()> {
     t.send_webxdc_status_update(instance.id, r#"{"payload": 1}"#)
         .await?;
     let (object, first_new) = t
-        .render_webxdc_status_update_object(instance.id, first, last, None)
+        .render_webxdc_status_update_object(instance.id, first, last, None, true)
         .await?;
     assert!(object.is_some());
     assert_eq!(first_new, StatusUpdateSerial(u32::MAX));
@@ -859,6 +863,7 @@ async fn test_render_webxdc_status_update_object_range() -> Result<()> {
             StatusUpdateSerial(2),
             StatusUpdateSerial(3),
             None,
+            true,
         )
         .await?;
     let json = json.unwrap();
@@ -1755,6 +1760,56 @@ async fn test_flush_status_updates_after_leaving() -> Result<()> {
     Ok(())
 }
 
+/// Tests that flushing queued updates does not resend updates received in between,
+/// neither from contacts nor from other devices of the same profile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_flush_status_updates_skips_received() -> Result<()> {
+    let mut tcm = TestContextManager::new();
+    let alice = &tcm.alice().await;
+    let alice2 = &tcm.alice().await;
+    let bob = &tcm.bob().await;
+    let chat_id = alice.create_group_with_members("grp", &[bob]).await;
+    let alice_instance = send_webxdc_instance(alice, chat_id).await?;
+    let sent_instance = alice.pop_sent_msg().await;
+    let bob_instance = bob.recv_msg(&sent_instance).await;
+    bob_instance.chat_id.accept(bob).await?;
+    let alice2_instance = alice2.recv_msg(&sent_instance).await;
+
+    alice
+        .send_webxdc_status_update(alice_instance.id, r#"{"payload":"u1"}"#)
+        .await?;
+    bob.send_webxdc_status_update(bob_instance.id, r#"{"payload":"from bob"}"#)
+        .await?;
+    bob.flush_status_updates().await?;
+    alice.recv_msg_trash(&bob.pop_sent_msg().await).await;
+    alice2
+        .send_webxdc_status_update(alice2_instance.id, r#"{"payload":"from alice2"}"#)
+        .await?;
+    alice2.flush_status_updates().await?;
+    let sent_alice2 = alice2.pop_sent_msg().await;
+    alice.recv_msg_trash(&sent_alice2).await;
+    bob.recv_msg_trash(&sent_alice2).await;
+    alice
+        .send_webxdc_status_update(alice_instance.id, r#"{"payload":"u2"}"#)
+        .await?;
+    alice.flush_status_updates().await?;
+
+    let sent = alice.pop_sent_msg().await;
+    let parsed = bob.parse_msg(&sent).await;
+    assert!(!parsed.decoded_data_contains("from bob"));
+    assert!(!parsed.decoded_data_contains("from alice2"));
+    bob.recv_msg_trash(&sent).await;
+    assert_eq!(
+        bob.get_webxdc_status_updates(bob_instance.id, StatusUpdateSerial(0))
+            .await?,
+        r#"[{"payload":"from bob","serial":1,"max_serial":4},
+{"payload":"from alice2","serial":2,"max_serial":4},
+{"payload":"u1","serial":3,"max_serial":4},
+{"payload":"u2","serial":4,"max_serial":4}]"#
+    );
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_webxdc_delete_event() -> Result<()> {
     let alice = TestContext::new_alice().await;
@@ -2051,8 +2106,10 @@ async fn test_webxdc_delete_info_msg_manually_of_non_sender() -> Result<()> {
     charlie.recv_msg(&alice.pop_sent_msg().await).await;
     resend_msgs(alice, &[alice_instance.id]).await?;
     let charlie_instance = charlie.recv_msg(&alice.pop_sent_msg().await).await;
-    alice.flush_status_updates().await?;
-    charlie.recv_msg_trash(&alice.pop_sent_msg().await).await;
+    let updates = charlie
+        .get_webxdc_status_updates(charlie_instance.id, StatusUpdateSerial(0))
+        .await?;
+    assert!(updates.contains("Hi, this is bob"));
     assert_eq!(charlie.get_last_msg().await.id, charlie_instance.id);
 
     // Bob deletes his info message, that is deleted for Alice as well

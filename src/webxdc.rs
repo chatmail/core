@@ -9,6 +9,7 @@
 //! - `sendable` - whether the update may be sent to others;
 //!   not set for subscribers' updates received by the broadcast channel owner,
 //!   so that the owner does not relay them
+//! - `received` - whether the update was received rather than sent from this device
 //!
 //! Status updates are scheduled for sending by adding a record
 //! to `smtp_status_updates_table` SQL table.
@@ -320,6 +321,7 @@ impl Context {
         timestamp: i64,
         can_info_msg: bool,
         from_id: ContactId,
+        received: bool,
     ) -> Result<Option<StatusUpdateSerial>> {
         let chat_type = Chat::load_from_db(self, instance.chat_id).await?.typ;
         let sendable = from_id == ContactId::SELF || chat_type != Chattype::OutBroadcast;
@@ -329,7 +331,13 @@ impl Context {
             _ => false,
         };
         let Some(status_update_serial) = self
-            .write_status_update_inner(&instance.id, &status_update_item, timestamp, sendable)
+            .write_status_update_inner(
+                &instance.id,
+                &status_update_item,
+                timestamp,
+                sendable,
+                received,
+            )
             .await?
         else {
             return Ok(None);
@@ -457,6 +465,7 @@ impl Context {
         status_update_item: &StatusUpdateItem,
         timestamp: i64,
         sendable: bool,
+        received: bool,
     ) -> Result<Option<StatusUpdateSerial>> {
         let uid = status_update_item.uid.as_deref();
         let status_update_item = serde_json::to_string(&status_update_item)?;
@@ -467,11 +476,11 @@ impl Context {
             )?;
             let rowid = t
                 .query_row(
-                    "INSERT INTO msgs_status_updates (msg_id, update_item, uid, sendable)
-                     VALUES(?, ?, ?, ?)
+                    "INSERT INTO msgs_status_updates (msg_id, update_item, uid, sendable, received)
+                     VALUES(?, ?, ?, ?, ?)
                      ON CONFLICT (uid) DO NOTHING
                      RETURNING id",
-                    (instance_id, status_update_item, uid, sendable),
+                    (instance_id, status_update_item, uid, sendable, received),
                     |row| {
                         let id: u32 = row.get(0)?;
                         Ok(id)
@@ -578,6 +587,7 @@ impl Context {
                 time(),
                 send_now,
                 ContactId::SELF,
+                false,
             )
             .await
             .context("Failed to create status update")?
@@ -655,6 +665,7 @@ impl Context {
                     StatusUpdateSerial(max(first, 1).try_into()?),
                     last,
                     Some(STATUS_UPDATE_SIZE_MAX),
+                    false,
                 )
                 .await?;
             if let Some(json) = json {
@@ -726,6 +737,7 @@ impl Context {
                 timestamp,
                 can_info_msg,
                 from_id,
+                true,
             )
             .await?;
         }
@@ -808,6 +820,7 @@ impl Context {
     ///                             {"payload":"another update data"}]}`
     ///
     /// * `(first, last)`: range of status update serials to send.
+    /// * `with_received`: whether to include updates received from others or other devices.
     ///
     /// Only `sendable` updates are included, see module documentation.
     #[expect(clippy::arithmetic_side_effects)]
@@ -817,13 +830,15 @@ impl Context {
         first: StatusUpdateSerial,
         last: StatusUpdateSerial,
         size_max: Option<usize>,
+        with_received: bool,
     ) -> Result<(Option<String>, StatusUpdateSerial)> {
         let (json, first_new) = self
             .sql
             .query_map(
                 "SELECT id, update_item FROM msgs_status_updates \
-                 WHERE msg_id=? AND id>=? AND id<=? AND sendable ORDER BY id",
-                (instance_msg_id, first, last),
+                 WHERE msg_id=? AND id>=? AND id<=? AND sendable AND (? OR NOT received) \
+                 ORDER BY id",
+                (instance_msg_id, first, last, with_received),
                 |row| {
                     let id: StatusUpdateSerial = row.get(0)?;
                     let update_item: String = row.get(1)?;
