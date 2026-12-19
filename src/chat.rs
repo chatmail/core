@@ -2549,6 +2549,7 @@ async fn prepare_send_msg(
                     SystemMessage::MemberRemovedFromGroup
                         | SystemMessage::SecurejoinMessage
                         | SystemMessage::IrohNodeAddr
+                        | SystemMessage::WebxdcStatusUpdate
                 )
         }
         CantSendReason::MissingKey => msg
