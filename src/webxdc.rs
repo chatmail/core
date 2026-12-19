@@ -323,8 +323,11 @@ impl Context {
     ) -> Result<Option<StatusUpdateSerial>> {
         let chat_type = Chat::load_from_db(self, instance.chat_id).await?.typ;
         let resendable = from_id == ContactId::SELF || chat_type != Chattype::OutBroadcast;
-        let from_subscriber =
-            !resendable || (from_id == ContactId::SELF && chat_type == Chattype::InBroadcast);
+        let from_subscriber = match chat_type {
+            Chattype::OutBroadcast => from_id != ContactId::SELF,
+            Chattype::InBroadcast => from_id == ContactId::SELF,
+            _ => false,
+        };
         let Some(status_update_serial) = self
             .write_status_update_inner(&instance.id, &status_update_item, timestamp, resendable)
             .await?
@@ -670,7 +673,8 @@ impl Context {
                 status_update.set_quote(self, Some(&instance)).await?;
                 status_update.param.remove(Param::GuaranteeE2ee); // may be set by set_quote(), if #2985 is done, this line can be removed
                 let chat = Chat::load_from_db(self, instance.chat_id).await?;
-                if let Some(reason) = chat.why_cant_send(self).await? {
+                let skip_fn = |r: &CantSendReason| matches!(r, CantSendReason::InBroadcast);
+                if let Some(reason) = chat.why_cant_send_ext(self, &skip_fn).await? {
                     warn!(self, "Dropping status updates for {instance_id}: {reason}.");
                 } else {
                     chat::send_msg(self, instance.chat_id, &mut status_update).await?;
