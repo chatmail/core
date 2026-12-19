@@ -22,15 +22,13 @@ def test_qr_setup_contact_svg(acf) -> None:
     alice = acf.new_configured_account()
     _, _, domain = alice.list_transports()[0]["addr"].rpartition("@")
 
-    _qr_code, svg = alice.get_qr_code_svg()
-
     alice.set_config("displayname", "Alice")
 
-    # Test that display name is used
+    # Test that the first letter of the display name is used
     # in SVG and no address is visible.
-    _qr_code, svg = alice.get_qr_code_svg()
+    svg = alice._rpc.create_qr_svg(alice.id, alice.get_qr_code())
     assert domain not in svg
-    assert "Alice" in svg
+    assert ">A</text>" in svg
 
 
 def test_qr_securejoin(acf):

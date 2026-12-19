@@ -103,10 +103,6 @@ class Chat:
         """Get Join-Group QR code text."""
         return self._rpc.get_chat_securejoin_qr_code(self.account.id, self.id)
 
-    def get_qr_code_svg(self) -> tuple[str, str]:
-        """Get Join-Group QR code text and SVG data."""
-        return self._rpc.get_chat_securejoin_qr_code_svg(self.account.id, self.id)
-
     def get_basic_snapshot(self) -> AttrDict:
         """Get a chat snapshot with basic info about this chat."""
         info = self._rpc.get_basic_chat_info(self.account.id, self.id)

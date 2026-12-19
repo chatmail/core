@@ -1,7 +1,7 @@
 use num_traits::ToPrimitive;
 
 use super::*;
-use crate::chat::delete_and_reset_all_device_msgs;
+use crate::chat::{Chat, delete_and_reset_all_device_msgs};
 use crate::chatlist::Chatlist;
 use crate::test_utils::TestContext;
 
