@@ -588,6 +588,10 @@ async fn export_database(context: &Context, dest: &Path, passphrase: String) -> 
                 .ok();
             conn.execute("ATTACH DATABASE ? AS backup KEY ?", (dest, passphrase))
                 .context("failed to attach backup database")?;
+            // The export goes to a temporary file, which needs no journal and no syncs;
+            // sqlcipher_export() would otherwise sync after each of its statements.
+            conn.execute_batch("PRAGMA backup.journal_mode=OFF; PRAGMA backup.synchronous=OFF")
+                .ok();
             let res = conn
                 .query_row("SELECT sqlcipher_export('backup')", [], |_row| Ok(()))
                 .context("failed to export to attached backup database");
