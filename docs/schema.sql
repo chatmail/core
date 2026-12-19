@@ -585,7 +585,7 @@ CREATE TABLE msgs_status_updates (
     -- Whether the update may be sent to others.
     -- Not set for subscribers' updates received by the broadcast channel owner,
     -- so that the owner does not relay them.
-    resendable INTEGER NOT NULL DEFAULT 1,
+    sendable INTEGER NOT NULL DEFAULT 1,
 
     FOREIGN KEY(msg_id) REFERENCES msgs(id) ON DELETE CASCADE
 );
