@@ -64,6 +64,7 @@ def test_webxdc_broadcast_channel(acf, rpcdata):
     qr_code = alice_chat.get_qr_code()
     for subscriber in (bob, fiona):
         subscriber.secure_join(qr_code)
+    for subscriber in (bob, fiona):
         alice.wait_for_securejoin_inviter_success()
         subscriber.wait_for_securejoin_joiner_success()
         assert subscriber.wait_for_incoming_msg().get_snapshot().text == "You joined the channel."

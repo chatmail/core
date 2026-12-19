@@ -2844,7 +2844,8 @@ CREATE TABLE smtp_failure (
 
     inc_and_check(&mut migration_version, 172)?;
     if dbversion < migration_version {
-        // Existing rows are resendable, as subscribers could not send updates before.
+        // Rows carry no sender, so all existing ones become resendable,
+        // including updates that owners on older versions received from subscribers.
         sql.execute_migration(
             "ALTER TABLE msgs_status_updates ADD COLUMN resendable INTEGER NOT NULL DEFAULT 1",
             migration_version,
