@@ -1741,6 +1741,21 @@ async fn test_webxdc_reject_updates_from_non_groupmembers() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_flush_status_updates_after_leaving() -> Result<()> {
+    let mut tcm = TestContextManager::new();
+    let alice = &tcm.alice().await;
+    let chat_id = create_group(alice, "Group").await?;
+    let instance = send_webxdc_instance(alice, chat_id).await?;
+    alice
+        .send_webxdc_status_update(instance.id, r#"{"payload":1}"#)
+        .await?;
+    remove_contact_from_chat(alice, chat_id, ContactId::SELF).await?;
+    alice.flush_status_updates().await?;
+    alice.assert_warn("Dropping status updates").await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_webxdc_delete_event() -> Result<()> {
     let alice = TestContext::new_alice().await;
     let chat_id = create_group(&alice, "foo").await?;
