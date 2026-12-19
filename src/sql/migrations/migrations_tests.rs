@@ -294,6 +294,7 @@ async fn test_unencrypted_chats_migration_single_chat() -> Result<()> {
         chat.why_cant_send(t).await?,
         Some(chat::CantSendReason::MissingKey)
     );
+    assert_eq!(chat.id.get_encryption_info(t).await?, "No encryption.");
 
     Ok(())
 }
@@ -350,6 +351,7 @@ async fn test_unencrypted_chats_migration_readonly_groups() -> Result<()> {
         assert!(chat::get_chat_contacts(t, chat_id).await?.is_empty());
         assert_eq!(chat.can_send(t).await?, false);
         assert!(chat.get_profile_image(t).await?.unwrap().exists());
+        assert_eq!(chat_id.get_encryption_info(t).await?, "No encryption.");
         assert!(
             crate::securejoin::get_securejoin_qr(t, Some(chat_id))
                 .await
