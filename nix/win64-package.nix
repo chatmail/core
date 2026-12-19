@@ -22,6 +22,7 @@ naerskWin.buildPackage {
   src = pkgs.lib.cleanSource ../.;
   nativeBuildInputs = [
     pkgs.perl # Needed to build vendored OpenSSL.
+    pkgs.nasm # aws-lc-sys requires it
   ];
   depsBuildBuild = [
     pkgsWin64.stdenv.cc
