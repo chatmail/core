@@ -10,7 +10,7 @@ use strum_macros::EnumProperty;
 
 use crate::accounts::Accounts;
 use crate::blob::BlobObject;
-use crate::chat::{self, Chat, ChatId};
+use crate::chat::{self, ChatId};
 use crate::config::Config;
 use crate::contact::{Contact, ContactId};
 use crate::context::Context;
@@ -194,12 +194,6 @@ pub enum StockMessage {
     #[strum(props(fallback = "%1$s replied, waiting for being added to the group…"))]
     SecureJoinReplies = 118,
 
-    #[strum(props(fallback = "Scan to chat with %1$s"))]
-    SetupContactQRDescription = 119,
-
-    #[strum(props(fallback = "Scan to join group %1$s"))]
-    SecureJoinGroupQRDescription = 120,
-
     #[strum(props(fallback = "Not connected"))]
     NotConnected = 121,
 
@@ -307,9 +301,6 @@ pub enum StockMessage {
     #[strum(props(fallback = "Message deletion timer is set to 1 year by %1$s."))]
     MsgEphemeralTimerYearBy = 159,
 
-    #[strum(props(fallback = "Scan to set up second device for %1$s"))]
-    BackupTransferQr = 162,
-
     #[strum(props(fallback = "ℹ️ Account transferred to your second device."))]
     BackupTransferMsgBody = 163,
 
@@ -367,9 +358,6 @@ https://delta.chat/donate"))]
 
     #[strum(props(fallback = "You left the channel."))]
     MsgYouLeftBroadcast = 200,
-
-    #[strum(props(fallback = "Scan to join channel %1$s"))]
-    SecureJoinBrodcastQRDescription = 201,
 
     #[strum(props(fallback = "You joined the channel."))]
     MsgYouJoinedBroadcast = 202,
@@ -867,30 +855,6 @@ pub(crate) fn missed_call(context: &Context) -> String {
     translated(context, StockMessage::MissedCall)
 }
 
-/// Stock string: `Scan to chat with %1$s`.
-pub(crate) fn setup_contact_qr_description(
-    context: &Context,
-    display_name: &str,
-    addr: &str,
-) -> String {
-    let name = if display_name.is_empty() {
-        addr.to_owned()
-    } else {
-        display_name.to_owned()
-    };
-    translated(context, StockMessage::SetupContactQRDescription).replace1(&name)
-}
-
-/// Stock string: `Scan to join group %1$s`.
-pub(crate) fn secure_join_group_qr_description(context: &Context, chat: &Chat) -> String {
-    translated(context, StockMessage::SecureJoinGroupQRDescription).replace1(chat.get_name())
-}
-
-/// Stock string: `Scan to join channel %1$s`.
-pub(crate) fn secure_join_broadcast_qr_description(context: &Context, chat: &Chat) -> String {
-    translated(context, StockMessage::SecureJoinBrodcastQRDescription).replace1(chat.get_name())
-}
-
 /// Stock string: `Archived chats`.
 pub(crate) fn archived_chats(context: &Context) -> String {
     translated(context, StockMessage::ArchivedChats)
@@ -1203,21 +1167,6 @@ pub(crate) fn stats_msg_body(context: &Context) -> String {
 /// Stock string: `Others will only see this group after you sent a first message.`.
 pub(crate) fn new_group_send_first_message(context: &Context) -> String {
     translated(context, StockMessage::NewGroupSendFirstMessage)
-}
-
-/// Text to put in the [`Qr::Backup2`] rendered SVG image.
-///
-/// The default is "Scan to set up second device for NAME".
-/// The account name (or address as fallback) are looked up from the context.
-///
-/// [`Qr::Backup2`]: crate::qr::Qr::Backup2
-pub(crate) async fn backup_transfer_qr(context: &Context) -> Result<String> {
-    let name = if let Some(name) = context.get_config(Config::Displayname).await? {
-        name
-    } else {
-        context.get_primary_self_addr().await?
-    };
-    Ok(translated(context, StockMessage::BackupTransferQr).replace1(&name))
 }
 
 pub(crate) fn backup_transfer_msg_body(context: &Context) -> String {

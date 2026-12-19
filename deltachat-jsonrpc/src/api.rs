@@ -30,7 +30,7 @@ use deltachat::peer_channels::{
     leave_webxdc_realtime, send_webxdc_realtime_advertisement, send_webxdc_realtime_data,
 };
 use deltachat::qr::{self, Qr};
-use deltachat::qr_code_generator::{create_qr_svg, generate_backup_qr, get_securejoin_qr_svg};
+use deltachat::qr_code_generator::create_qr_svg;
 use deltachat::reaction::{get_msg_reactions, send_reaction};
 use deltachat::securejoin;
 use deltachat::stock_str::StockMessage;
@@ -836,36 +836,8 @@ impl CommandApi {
         Ok(qr)
     }
 
-    /// Get QR code (text and SVG) that will offer a SecureJoin invitation.
-    /// The QR code is compatible to the OPENPGP4FPR format
-    /// so that a basic fingerprint comparison also works e.g. with OpenKeychain.
-    ///
-    /// The scanning device will pass the scanned content to `checkQr()` then;
-    /// if `checkQr()` returns `askVerifyContact` or `askVerifyGroup`
-    /// the securejoin protocol can be started using `secure_join()`
-    ///
-    /// @deprecated as of 2026-03; use create_qr_svg(get_chat_securejoin_qr_code()) instead.
-    ///
-    /// chat_id: If set to a group-chat-id,
-    ///     the SecureJoin QR code for the group is returned.
-    ///     If not set, the setup contact QR code is returned.
-    ///     See https://securejoin.delta.chat/ for details about both protocols.
-    ///
-    /// return format: `[code, svg]`
-    async fn get_chat_securejoin_qr_code_svg(
-        &self,
-        account_id: u32,
-        chat_id: Option<u32>,
-    ) -> Result<(String, String)> {
-        let ctx = self.get_context(account_id).await?;
-        let chat = chat_id.map(ChatId::new);
-        let qr = securejoin::get_securejoin_qr(&ctx, chat).await?;
-        let svg = get_securejoin_qr_svg(&ctx, chat).await?;
-        Ok((qr, svg))
-    }
-
     /// Continue the SecureJoin protocol
-    /// started on another device with `get_chat_securejoin_qr_code_svg()`.
+    /// started on another device with `get_chat_securejoin_qr_code()`.
     /// This function is typically called when `check_qr()` returns
     /// type=AskVerifyContact or type=AskVerifyGroup.
     ///
@@ -1985,30 +1957,6 @@ impl CommandApi {
         .context("Backup provider did not start in time")?
         .context("Failed to get backup QR code")?;
         qr::format_backup(&qr)
-    }
-
-    /// Returns the rendered QR code for the running [`CommandApi::provide_backup`].
-    ///
-    /// This QR code can be used in [`CommandApi::get_backup`] on a second device to
-    /// retrieve the backup and setup this second device.
-    ///
-    /// This call will block until the QR code is ready,
-    /// even if there is no concurrent call to [`CommandApi::provide_backup`],
-    /// but will fail after 60 seconds to avoid deadlocks.
-    ///
-    /// @deprecated as of 2026-03; use `create_qr_svg(get_backup_qr())` instead.
-    ///
-    /// Returns the QR code rendered as an SVG image.
-    async fn get_backup_qr_svg(&self, account_id: u32) -> Result<String> {
-        let ctx = self.get_context(account_id).await?;
-        let qr = tokio::time::timeout(
-            Duration::from_secs(60),
-            self.inner_get_backup_qr(account_id),
-        )
-        .await
-        .context("Backup provider did not start in time")?
-        .context("Failed to get backup QR code")?;
-        generate_backup_qr(&ctx, &qr).await
     }
 
     /// Renders the given text as a QR code SVG image.
