@@ -146,6 +146,7 @@ jobs:
         run: cargo test --workspace --exclude deltachat-jsonrpc-bindings --locked --doc
 
       - name: Test cargo vendor
+        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'latest'
         run: cargo vendor
 
   c_library:
