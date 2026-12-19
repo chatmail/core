@@ -1983,6 +1983,7 @@ impl MimeFactory {
                         StatusUpdateSerial::MIN,
                         StatusUpdateSerial::MAX,
                         None,
+                        true,
                     )
                     .await?
             {
