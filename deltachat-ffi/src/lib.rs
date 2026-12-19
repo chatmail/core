@@ -28,7 +28,7 @@ use deltachat::ephemeral::Timer as EphemeralTimer;
 use deltachat::imex::BackupProvider;
 use deltachat::key::preconfigure_keypair;
 use deltachat::message::MsgId;
-use deltachat::qr_code_generator::{create_qr_svg, generate_backup_qr, get_securejoin_qr_svg};
+use deltachat::qr_code_generator::create_qr_svg;
 use deltachat::stock_str::StockMessage;
 use deltachat::transport::add_pseudo_transport;
 use deltachat::webxdc::StatusUpdateSerial;
@@ -2362,27 +2362,6 @@ pub unsafe extern "C" fn dc_get_securejoin_qr(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_get_securejoin_qr_svg(
-    context: *mut dc_context_t,
-    chat_id: u32,
-) -> *mut libc::c_char {
-    if context.is_null() {
-        eprintln!("ignoring careless call to dc_get_securejoin_qr_svg()");
-        return "".strdup();
-    }
-    let ctx = unsafe { &*context };
-    let chat_id = if chat_id == 0 {
-        None
-    } else {
-        Some(ChatId::new(chat_id))
-    };
-
-    block_on(get_securejoin_qr_svg(ctx, chat_id))
-        .unwrap_or_log_default(ctx, "Failed to generate securejoin QR code SVG")
-        .strdup()
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn dc_join_securejoin(
     context: *mut dc_context_t,
     qr: *const libc::c_char,
@@ -4104,25 +4083,6 @@ pub unsafe extern "C" fn dc_backup_provider_get_qr(
     let ctx = unsafe { &*ffi_provider.context };
     deltachat::qr::format_backup(&ffi_provider.provider.qr())
         .context("BackupProvider get_qr failed")
-        .log_err(ctx)
-        .set_last_error(ctx)
-        .unwrap_or_default()
-        .strdup()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_backup_provider_get_qr_svg(
-    provider: *const dc_backup_provider_t,
-) -> *mut libc::c_char {
-    if provider.is_null() {
-        eprintln!("ignoring careless call to dc_backup_provider_qr_svg()");
-        return "".strdup();
-    }
-    let ffi_provider = unsafe { &*provider };
-    let ctx = unsafe { &*ffi_provider.context };
-    let provider = &ffi_provider.provider;
-    block_on(generate_backup_qr(ctx, &provider.qr()))
-        .context("BackupProvider get_qr_svg failed")
         .log_err(ctx)
         .set_last_error(ctx)
         .unwrap_or_default()
