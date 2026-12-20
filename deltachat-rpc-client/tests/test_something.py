@@ -1049,9 +1049,10 @@ def test_read_receipt(acf):
 
 def test_get_http_response(acf):
     alice = acf.new_configured_account()
-    http_response = alice._rpc.get_http_response(alice.id, "https://example.org")
+    domain = os.environ["CHATMAIL_DOMAIN"]
+    http_response = alice._rpc.get_http_response(alice.id, f"https://{domain}/")
     assert http_response["mimetype"] == "text/html"
-    assert b"<title>Example Domain</title>" in base64.b64decode((http_response["blob"] + "==").encode())
+    assert f"<title>{domain} home</title>".encode() in base64.b64decode((http_response["blob"] + "==").encode())
 
 
 def test_configured_imap_certificate_checks(acf):
