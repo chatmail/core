@@ -488,6 +488,19 @@ CREATE TABLE smtp_failure (
     FOREIGN KEY(transport_id) REFERENCES transports(id) ON DELETE CASCADE
 ) STRICT;
 
+-- Table to record last successful fetch of IMAP.
+CREATE TABLE imap_fetch_success (
+    -- ID of the transport from the `transports` table.
+    transport_id INTEGER PRIMARY KEY NOT NULL,
+
+    -- Timestamp of the most recent successful fetch.
+    -- It should be updated when no messages are left to fetch.
+    timestamp INTEGER NOT NULL,
+
+    -- Delete `imap_fetch_success` rows when the transport is deleted.
+    FOREIGN KEY(transport_id) REFERENCES transports(id) ON DELETE CASCADE
+) STRICT;
+
 -- Table of "sync items" to be grouped into sync messages
 -- and sent to own devices.
 CREATE TABLE multi_device_sync (

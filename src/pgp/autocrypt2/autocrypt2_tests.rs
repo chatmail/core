@@ -7,7 +7,7 @@ use crate::pgp::DcKey;
 use crate::pgp::pgp_time;
 use crate::test_utils;
 use crate::test_utils::TestContextManager;
-use crate::tools::SystemTime;
+use crate::tools::{SystemTime, time};
 use anyhow::Result;
 use pgp::composed::SignedSecretKey;
 use pgp::types::KeyDetails as _;
@@ -166,8 +166,7 @@ async fn test_legacy_key_generation() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_autocrypt2_key_deletion() -> Result<()> {
+async fn test_autocrypt2_key_deletion(check_transport: bool) -> Result<()> {
     let _n = test_utils::TimeShiftFalsePositiveNote;
 
     let mut tcm = TestContextManager::new();
@@ -188,6 +187,10 @@ async fn test_autocrypt2_key_deletion() -> Result<()> {
 
         SystemTime::shift(Duration::from_secs(24 * 5 * 3600));
 
+        if check_transport {
+            crate::imap::set_last_checked(alice, 1, time()).await?;
+        }
+
         super::housekeeping(alice, pgp_time()).await?;
         let tsk_after = key::load_self_secret_key(alice).await?;
 
@@ -195,11 +198,24 @@ async fn test_autocrypt2_key_deletion() -> Result<()> {
     }
 
     let tsk = key::load_self_secret_key(alice).await?;
-    assert_eq!(tsk.secret_subkeys.len(), 11);
+    assert_eq!(
+        tsk.secret_subkeys.len(),
+        if check_transport { 7 } else { 11 }
+    );
     assert_subkeys_chain(&tsk);
     assert_all_subkeys_useful(&tsk, pgp_time());
 
     Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_autocrypt2_key_deletion_transport_not_checked() {
+    test_autocrypt2_key_deletion(false).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_autocrypt2_key_deletion_transport_checked() {
+    test_autocrypt2_key_deletion(true).await.unwrap();
 }
 
 /// Tests that Autocrypt 2 key is not changed if the clock appears to be in the far future.

@@ -226,6 +226,48 @@ impl<T: Iterator<Item = (i64, u32, String)>> Iterator for UidGrouper<T> {
     }
 }
 
+/// Maximum time the mail is stored on a chatmail relay.
+///
+/// Used for conservative estimate of last_checked from
+/// <https://www.ietf.org/archive/id/draft-autocrypt-openpgp-v2-cert-03.html#name-timing-of-secret-key-destru>
+/// assuming we have not fetched any transport for 20 days.
+///
+/// Chatmail relays keep messages for at most 20 days after receiving,
+/// so anything we have not fetched is already deleted.
+pub(crate) const MAX_RELAY_RETENTION: u32 = 20 * 24 * 3600;
+
+pub(crate) async fn last_checked(context: &Context, now: i64) -> Result<i64> {
+    let min_last_checked = now.saturating_sub(i64::from(MAX_RELAY_RETENTION));
+    let timestamp: i64 = context
+        .sql
+        .query_get_value(
+            "
+SELECT MIN(IFNULL(imap_fetch_success.timestamp, ?))
+FROM transports
+LEFT JOIN imap_fetch_success
+ON imap_fetch_success.transport_id = transports.id",
+            (min_last_checked,),
+        )
+        .await?
+        .unwrap_or(min_last_checked);
+    Ok(timestamp)
+}
+
+pub(crate) async fn set_last_checked(context: &Context, transport_id: u32, now: i64) -> Result<()> {
+    context
+        .sql
+        .execute(
+            "INSERT OR REPLACE
+             INTO imap_fetch_success
+             (transport_id, timestamp)
+             VALUES (?, ?)",
+            (transport_id, now),
+        )
+        .await
+        .context("Failed to insert timestamp into imap_fetch_success")?;
+    Ok(())
+}
+
 impl Imap {
     /// Creates new disconnected IMAP client using the specific login parameters.
     pub async fn new(
@@ -534,6 +576,7 @@ impl Imap {
                 Box::pin(self.fetch_new_msg_batch(context, session, folder)).await?;
             read_cnt += n;
             if !fetch_more {
+                set_last_checked(context, transport_id, time()).await?;
                 return Ok(read_cnt > 0);
             }
         }
