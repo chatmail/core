@@ -1,0 +1,34 @@
+# When dependencies change (Cargo.lock or Cargo.toml),
+# this script tests that nix cross builds still succeed.
+# This is expensive, so only do a few select cross builds rather than the full matrix.
+name: Nix cross builds
+
+on:
+  pull_request:
+    paths:
+      - Cargo.lock
+      - "**/Cargo.toml"
+      - .github/workflows/nix-deps.yml
+
+permissions: {}
+
+jobs:
+  build:
+    name: nix build
+    runs-on: ${{ vars.LINUX_RUNNER_LARGE || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Targets whose build scripts compile C or assembly with a cross toolchain.
+        installable:
+          - deltachat-rpc-server-arm64-v8a-android
+          - deltachat-rpc-server-armv6l-linux
+          - deltachat-rpc-server-win32
+          - deltachat-rpc-server-win64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          show-progress: false
+          persist-credentials: false
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - run: nix build .#${{ matrix.installable }}
