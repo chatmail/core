@@ -99,6 +99,7 @@ def test_delivery_status_failed(acf: RPCAccountFactory) -> None:
     invalid_chat = alice.create_chat(bob)
 
     alice.clear_all_events()
+    alice.stop_io()
 
     failing_message = invalid_chat.send_text("test")
 
@@ -106,6 +107,7 @@ def test_delivery_status_failed(acf: RPCAccountFactory) -> None:
 
     assert failing_message.get_snapshot().state == const.MessageState.OUT_PENDING
 
+    alice.start_io()
     while True:
         event = alice.wait_for_event()
         if event.kind == EventType.MSG_FAILED:
