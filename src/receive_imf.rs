@@ -8,8 +8,7 @@ use std::sync::LazyLock;
 
 use anyhow::{Context as _, Result, ensure};
 use deltachat_contact_tools::{
-    ContactAddress, addr_normalize, may_be_valid_addr, sanitize_bidi_characters,
-    sanitize_single_line,
+    ContactAddress, may_be_valid_addr, sanitize_bidi_characters, sanitize_single_line,
 };
 use mailparse::SingleInfo;
 use regex::{Regex, regex};
@@ -472,24 +471,19 @@ pub(crate) async fn receive_imf_inner(
     // but uses display name of the user whose action generated the notification
     // as the display name.
     let fingerprint = mime_parser.signature.as_ref().map(|(fp, _)| fp);
-    let (from_id, _from_id_blocked, _incoming_origin) = match from_field_to_contact_id(
-        context,
-        &mime_parser.from,
-        fingerprint,
-        prevent_rename,
-        false,
-    )
-    .await?
-    {
-        Some(contact_id_res) => contact_id_res,
-        None => {
-            warn!(
-                context,
-                "receive_imf: From field does not contain an acceptable address."
-            );
-            return Ok(None);
-        }
-    };
+    let from_id =
+        match from_field_to_contact_id(context, &mime_parser.from, fingerprint, prevent_rename)
+            .await?
+        {
+            Some(from_id) => from_id,
+            None => {
+                warn!(
+                    context,
+                    "receive_imf: From field does not contain an acceptable address."
+                );
+                return Ok(None);
+            }
+        };
 
     // Lookup parent message.
     //
@@ -887,28 +881,18 @@ UPDATE msgs SET state=? WHERE
 
 /// Converts "From" field to contact id.
 ///
-/// Also returns whether it is blocked or not and its origin.
-///
 /// * `prevent_rename`: if true, the display_name of this contact will not be changed. Useful for
 ///   mailing lists: In some mailing lists, many users write from the same address but with different
 ///   display names. We don't want the display name to change every time the user gets a new email from
 ///   a mailing list.
 ///
-/// * `find_key_contact_by_addr`: if true, we only know the e-mail address
-///   of the contact, but not the fingerprint,
-///   yet want to assign the message to some key-contact.
-///   This can happen during prefetch.
-///   If we get it wrong, the message will be placed into the correct
-///   chat after downloading.
-///
 /// Returns `None` if From field does not contain a valid contact address.
-pub async fn from_field_to_contact_id(
+async fn from_field_to_contact_id(
     context: &Context,
     from: &SingleInfo,
     fingerprint: Option<&Fingerprint>,
     prevent_rename: bool,
-    find_key_contact_by_addr: bool,
-) -> Result<Option<(ContactId, bool, Origin)>> {
+) -> Result<Option<ContactId>> {
     let fingerprint = fingerprint.as_ref().map(|fp| fp.hex()).unwrap_or_default();
     let display_name = if prevent_rename {
         Some("")
@@ -926,37 +910,6 @@ pub async fn from_field_to_contact_id(
         }
     };
 
-    if fingerprint.is_empty() && find_key_contact_by_addr {
-        let addr_normalized = addr_normalize(&from_addr);
-
-        // Try to assign to some key-contact.
-        if let Some((from_id, origin)) = context
-            .sql
-            .query_row_optional(
-                "SELECT id, origin FROM contacts
-                 WHERE addr=?1 COLLATE NOCASE
-                 AND fingerprint<>'' -- Only key-contacts
-                 AND id>?2 AND origin>=?3 AND blocked=?4
-                 ORDER BY last_seen DESC
-                 LIMIT 1",
-                (
-                    &addr_normalized,
-                    ContactId::LAST_SPECIAL,
-                    Origin::IncomingUnknownFrom,
-                    Blocked::Not,
-                ),
-                |row| {
-                    let id: ContactId = row.get(0)?;
-                    let origin: Origin = row.get(1)?;
-                    Ok((id, origin))
-                },
-            )
-            .await?
-        {
-            return Ok(Some((from_id, false, origin)));
-        }
-    }
-
     let (from_id, _) = Contact::add_or_lookup_ext(
         context,
         display_name.unwrap_or_default(),
@@ -966,13 +919,7 @@ pub async fn from_field_to_contact_id(
     )
     .await?;
 
-    if from_id == ContactId::SELF {
-        Ok(Some((ContactId::SELF, false, Origin::OutgoingBcc)))
-    } else {
-        let contact = Contact::get_by_id(context, from_id).await?;
-        let from_id_blocked = contact.blocked;
-        let incoming_origin = contact.origin;
-
+    if from_id != ContactId::SELF {
         context
             .sql
             .execute(
@@ -980,9 +927,8 @@ pub async fn from_field_to_contact_id(
                 (from_addr, from_id),
             )
             .await?;
-
-        Ok(Some((from_id, from_id_blocked, incoming_origin)))
     }
+    Ok(Some(from_id))
 }
 
 async fn decide_chat_assignment(
