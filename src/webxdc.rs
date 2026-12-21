@@ -683,12 +683,11 @@ impl Context {
                 status_update.param.set(Param::Arg, json);
                 status_update.set_quote(self, Some(&instance)).await?;
                 status_update.param.remove(Param::GuaranteeE2ee); // may be set by set_quote(), if #2985 is done, this line can be removed
-                let chat = Chat::load_from_db(self, instance.chat_id).await?;
-                let skip_fn = |r: &CantSendReason| matches!(r, CantSendReason::InBroadcast);
-                if let Some(reason) = chat.why_cant_send_ext(self, &skip_fn).await? {
-                    warn!(self, "Dropping status updates for {instance_id}: {reason}.");
-                } else {
-                    chat::send_msg(self, instance.chat_id, &mut status_update).await?;
+                match chat::send_msg(self, instance.chat_id, &mut status_update).await {
+                    Err(err) if err.downcast_ref::<CantSendReason>().is_some() => {
+                        warn!(self, "Dropping status updates for {instance_id}: {err:#}.");
+                    }
+                    res => drop(res?),
                 }
             }
             self.smtp_status_update_pop_serials(instance_id, first, first_new)

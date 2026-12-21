@@ -90,6 +90,8 @@ pub(crate) enum CantSendReason {
     MissingKey,
 }
 
+impl std::error::Error for CantSendReason {}
+
 impl fmt::Display for CantSendReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -2487,7 +2489,7 @@ async fn prepare_send_msg(
         _ => false,
     };
     if let Some(reason) = chat.why_cant_send_ext(context, &skip_fn).await? {
-        bail!("Cannot send to {chat_id}: {reason}");
+        return Err(reason).context(format!("Cannot send to {chat_id}"));
     }
 
     // Check a quote reply is not leaking data from other chats.
