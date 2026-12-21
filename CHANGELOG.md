@@ -1,5 +1,52 @@
 # Changelog
 
+## [2.73.0] - 2026-12-21
+
+### API-Changes
+
+- [**breaking**] remove get_securejoin_qr_svg() and generate_backup_qr().
+
+### CI
+
+- run github actions on merl1 runners.
+- only run doctests on Ubuntu, and no other platforms.
+- only run cargo vendor on Ubuntu and no other platforms.
+
+### Documentation
+
+- document that I/O should be stopped before freeing the account manager.
+
+### Features / Changes
+
+- send attachments with binary Content-Transfer-Encoding.
+- generate MIME part boundaries with create_id().
+- allow sending webxdc update from broadcast subscribers.
+
+### Fixes
+
+- Don't allow creating addr-contacts from vcards ([#9009](https://github.com/chatmail/core/pull/9009)).
+- treat all chats as encrypted.
+- drop queued webxdc updates if we can't send to a chat.
+- export backups without journaling or syncing the temporary database file.
+- Do not leave deleted messages on the server.
+- recognize own QR codes by fingerprint rather than email address.
+- insert `bobstate` record before sending `vc-request-pubkey`.
+- subscriber webxdc updates do not change chat-visible state.
+- do not send received webxdc updates when flushing the queue.
+
+### Refactor
+
+- rename resendable to sendable.
+
+### Tests
+
+- Fix flaky test_download_on_demand() ([#9023](https://github.com/chatmail/core/pull/9023)).
+- optimize dependencies for performance instead of size.
+- fix flaky test_connectivity test.
+- do not enable no-op anyhow/backtrace feature ([#9024](https://github.com/chatmail/core/pull/9024)).
+- cross-core tests for sending and receiving attachments.
+- fetch the relay's own page instead of example.org.
+
 ## [2.72.0] - 2026-12-17
 
 ### API-Changes
@@ -9340,3 +9387,4 @@ https://github.com/chatmail/core/pulls?q=is%3Apr+is%3Aclosed
 [2.70.0]: https://github.com/chatmail/core/compare/v2.69.0..v2.70.0
 [2.71.0]: https://github.com/chatmail/core/compare/v2.70.0..v2.71.0
 [2.72.0]: https://github.com/chatmail/core/compare/v2.71.0..v2.72.0
+[2.73.0]: https://github.com/chatmail/core/compare/v2.72.0..v2.73.0
