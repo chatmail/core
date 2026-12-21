@@ -221,6 +221,8 @@ class Rpc:
 
     def get_queue(self, account_id: int) -> Queue:
         """Get event queue corresponding to the given account ID."""
+        if queue := self.event_queues.get(account_id):
+            return queue
         return self.event_queues.setdefault(account_id, Queue())
 
     def events_loop(self) -> None:
