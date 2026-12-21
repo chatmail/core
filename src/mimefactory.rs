@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use anyhow::{Context as _, Result, bail, ensure, format_err};
+use anyhow::{Context as _, Result, bail, format_err};
 use base64::Engine as _;
 use data_encoding::BASE32_NOPAD;
 use deltachat_contact_tools::sanitize_bidi_characters;
@@ -1489,7 +1489,6 @@ impl MimeFactory {
         let mut placeholdertext = None;
 
         if chat.typ == Chattype::Group {
-            ensure!(!chat.grpid.is_empty());
             headers.push((
                 "Chat-Group-ID",
                 mail_builder::headers::raw::Raw::new(chat.grpid.clone()).into(),

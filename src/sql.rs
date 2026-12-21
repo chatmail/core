@@ -220,12 +220,33 @@ impl Sql {
             .await
             .context("failed to run migrations")?;
 
-        // By downgrading, receiving a mailinglist message, and upgrading again,
-        // a user might get a chattype mailinglist=140 in the database.
-        // The following statement makes sure that loading the chat or chatlist doesn't fail.
-        // When DCBACKUP_VERSION is increased to more than 5, this statement can be removed.
-        self.execute("UPDATE chats SET type=? WHERE type=140", (Chattype::Group,))
+        // TODO comment
+        if self
+            .exists(
+                "SELECT COUNT(*) FROM chats WHERE type=140 OR (type=? AND grpid='' AND id>9)",
+                (Chattype::Group,),
+            )
+            .await?
+        {
+            self.transaction(|t| {
+                // By downgrading, receiving a mailinglist message, and upgrading again,
+                // a user might get a chattype mailinglist=140 in the database.
+                // The following statement makes sure that loading the chat or chatlist doesn't fail.
+                // When DCBACKUP_VERSION is increased to more than 5, this statement can be removed.
+                t.execute("UPDATE chats SET type=? WHERE type=140", (Chattype::Group,))?;
+                t.execute(
+                    "DELETE FROM chats_contacts WHERE chat_id IN
+                     (SELECT id FROM chats WHERE type=? AND grpid='' AND id>9)",
+                    (Chattype::Group,),
+                )?;
+                t.execute(
+                    "UPDATE chats SET grpid=hex(randomblob(16)) WHERE type=? AND grpid='' AND id>9",
+                    (Chattype::Group,),
+                )?;
+                Ok(())
+            })
             .await?;
+        }
 
         // (2) updates that require high-level objects
         // the structure is complete now and all objects are usable

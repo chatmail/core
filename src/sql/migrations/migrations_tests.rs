@@ -2,12 +2,14 @@ use super::*;
 use crate::chat;
 use crate::chat::Chat;
 use crate::chat::ChatId;
+use crate::chat::ChatVisibility;
+use crate::chatlist::Chatlist;
 use crate::config::Config;
 use crate::constants::Chattype;
 use crate::contact::Contact;
 use crate::contact::ContactId;
 use crate::contact::Origin;
-use crate::test_utils::TestContext;
+use crate::test_utils::{TestContext, TestContextManager, sync};
 use crate::tools;
 use crate::transport::add_pseudo_transport;
 
@@ -422,5 +424,68 @@ async fn test_mailinglist_becomes_group() -> Result<()> {
     t.sql.run_migrations(&t).await?;
     let chat = Chat::load_from_db(&t, chat_id).await?;
     assert_eq!(chat.get_type(), Chattype::Group);
+    Ok(())
+}
+
+/// TODO comment
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_adhoc_group_gets_grpid() -> Result<()> {
+    let mut tcm = TestContextManager::new();
+    let alice0 = &tcm.alice().await;
+    let alice1 = &tcm.alice().await;
+
+    let mut chat_ids = Vec::new();
+    for a in [alice0, alice1] {
+        a.set_config_bool(Config::SyncMsgs, true).await?;
+        let chat_id = a
+            .sql
+            .transaction(|t| {
+                t.execute(
+                    "INSERT INTO chats (type, name, grpid) VALUES (?, 'Thread', '')",
+                    (Chattype::Group,),
+                )?;
+                let chat_id = ChatId::new(u32::try_from(t.last_insert_rowid())?);
+                t.execute(
+                    "INSERT INTO chats_contacts (chat_id, contact_id) VALUES (?, ?)",
+                    (chat_id, ContactId::SELF),
+                )?;
+                Ok(chat_id)
+            })
+            .await?;
+        assert_eq!(
+            chat::get_chat_contacts(a, chat_id).await?,
+            [ContactId::SELF]
+        );
+
+        a.sql.run_migrations(a).await?;
+        let chat = Chat::load_from_db(a, chat_id).await?;
+        assert_eq!(tools::validate_id(&chat.grpid), true);
+        assert!(chat::get_chat_contacts(a, chat_id).await?.is_empty());
+        assert_eq!(chat.can_send(a).await?, false);
+        chat_ids.push(chat_id);
+    }
+    assert_ne!(
+        Chat::load_from_db(alice0, chat_ids[0]).await?.grpid,
+        Chat::load_from_db(alice1, chat_ids[1]).await?.grpid
+    );
+
+    // The group IDs differ between the devices, so pinning doesn't sync,
+    // but it must not create a new chat either.
+    let chatlist_len = Chatlist::try_load(alice1, 0, None, None).await?.len();
+    chat_ids[0]
+        .set_visibility(alice0, ChatVisibility::Pinned)
+        .await?;
+    sync(alice0, alice1).await;
+    alice1.assert_warn("No chat for grpid").await;
+    assert_eq!(
+        Chat::load_from_db(alice1, chat_ids[1])
+            .await?
+            .get_visibility(),
+        ChatVisibility::Normal
+    );
+    assert_eq!(
+        Chatlist::try_load(alice1, 0, None, None).await?.len(),
+        chatlist_len
+    );
     Ok(())
 }
