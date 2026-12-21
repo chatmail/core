@@ -358,3 +358,27 @@ async fn test_server_keeps_unusable_msgs() -> Result<()> {
 
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_prefetch_creates_no_contacts() -> Result<()> {
+    let mut tcm = TestContextManager::new();
+    let alice = &tcm.alice().await;
+    let alice2 = &tcm.alice().await;
+    let bob = &tcm.bob().await;
+
+    let chat_id = alice.create_chat(bob).await.id;
+    let sent = alice.send_text(chat_id, "hi").await;
+    let headers = mailparse::parse_mail(sent.payload().as_bytes())?.headers;
+    let rfc724_mid = prefetch_get_message_id(&headers).unwrap();
+
+    for t in [bob, alice2] {
+        let contacts_before = t.sql.count("SELECT COUNT(*) FROM contacts", ()).await?;
+        assert_eq!(
+            prefetch_should_download(t, &headers, &rfc724_mid, std::iter::empty()).await?,
+            true
+        );
+        let contacts_after = t.sql.count("SELECT COUNT(*) FROM contacts", ()).await?;
+        assert_eq!(contacts_after, contacts_before);
+    }
+    Ok(())
+}

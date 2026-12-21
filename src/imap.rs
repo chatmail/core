@@ -36,7 +36,7 @@ use crate::mimeparser;
 use crate::net::proxy::ProxyConfig;
 use crate::net::session::SessionStream;
 use crate::push::encrypt_device_token;
-use crate::receive_imf::{ReceivedMsg, from_field_to_contact_id, receive_imf_inner};
+use crate::receive_imf::{ReceivedMsg, receive_imf_inner};
 use crate::scheduler::connectivity::ConnectivityStore;
 use crate::tools::{self, create_id, duration_to_str, time};
 use crate::transport::{
@@ -1568,21 +1568,6 @@ pub(crate) async fn prefetch_should_download(
         return Ok(false);
     }
 
-    // We do not know the Message-ID or the Message-ID is missing (in this case, we create one in
-    // the further process).
-
-    let from = match mimeparser::get_from(headers) {
-        Some(f) => f,
-        None => return Ok(false),
-    };
-    let (_from_id, blocked_contact, _origin) =
-        match from_field_to_contact_id(context, &from, None, true, true).await? {
-            Some(res) => res,
-            None => return Ok(false),
-        };
-    // prevent_rename=true as this might be a mailing list message and in this case it would be bad if we rename the contact.
-    // (prevent_rename is the last argument of from_field_to_contact_id())
-
     // New SecureJoin is fully encrypted,
     // but for compatibility we still download legacy `Secure-Join: vc-request` messages.
     let is_legacy_securejoin = headers.get_header_value(HeaderDef::SecureJoin).is_some();
@@ -1594,8 +1579,7 @@ pub(crate) async fn prefetch_should_download(
         return Ok(false);
     }
 
-    let should_download = !blocked_contact && (is_legacy_securejoin || is_encrypted);
-    Ok(should_download)
+    Ok(is_legacy_securejoin || is_encrypted)
 }
 
 fn is_encrypted(headers: &[mailparse::MailHeader<'_>]) -> bool {
