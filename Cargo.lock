@@ -1512,6 +1512,7 @@ dependencies = [
  "ratelimit",
  "regex",
  "rusqlite",
+ "rustls-webpki 0.103.17",
  "sanitize-filename",
  "serde",
  "serde_json",

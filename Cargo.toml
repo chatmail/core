@@ -111,6 +111,7 @@ url = "2.5.9"
 uuid = { version = "1", features = ["serde", "v4"] }
 walkdir = "2.5.0"
 webpki-roots = "1.0.10"
+webpki = { package = "rustls-webpki", version = "0.103.14", features = ["alloc"], default-features = false }
 
 [dev-dependencies]
 criterion = { version = "0.8.1", features = ["async_tokio"] }
