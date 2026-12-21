@@ -21,7 +21,7 @@ permissions: {}
 jobs:
   format:
     name: lint and check flake formatting
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,7 +34,7 @@ jobs:
 
   build:
     name: nix build
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER_LARGE || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:

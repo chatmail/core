@@ -12,7 +12,7 @@ permissions: {}
 jobs:
   build_repl:
     name: Build REPL example
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER_LARGE || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:

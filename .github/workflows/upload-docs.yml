@@ -9,7 +9,9 @@ permissions: {}
 
 jobs:
   build-rs:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    env:
+      OPENSSL_NO_VENDOR: ${{ vars.LINUX_RUNNER && '1' || '0' }}
     environment:
       name: rs.delta.chat
       url: https://rs.delta.chat/
@@ -30,7 +32,7 @@ jobs:
           rsync -avzh -e "ssh -i $HOME/.ssh/key -o StrictHostKeyChecking=no" $GITHUB_WORKSPACE/target/doc/ "${{ secrets.RS_DOCS_SSH_USER }}@rs.delta.chat:"
 
   build-python:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER_LARGE || 'ubuntu-latest' }}
     environment:
       name: py.delta.chat
       url: https://py.delta.chat/
@@ -52,7 +54,7 @@ jobs:
           rsync -avzh --delete -e "ssh -i $HOME/.ssh/key -o StrictHostKeyChecking=no" $GITHUB_WORKSPACE/result/html/ "${{ secrets.PY_DOCS_SSH_USER }}@py.delta.chat:"
 
   build-c:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER_LARGE || 'ubuntu-latest' }}
     environment:
       name: c.delta.chat
       url: https://c.delta.chat/
@@ -74,7 +76,7 @@ jobs:
           rsync -avzh --delete -e "ssh -i $HOME/.ssh/key -o StrictHostKeyChecking=no" $GITHUB_WORKSPACE/result/html/ "${{ secrets.C_DOCS_SSH_USER }}@c.delta.chat:"
 
   build-ts:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     environment:
       name: js.jsonrpc.delta.chat
       url: https://js.jsonrpc.delta.chat/
@@ -107,7 +109,9 @@ jobs:
           rsync -avzh --delete -e "ssh -i $HOME/.ssh/key -o StrictHostKeyChecking=no" $GITHUB_WORKSPACE/deltachat-jsonrpc-bindings/typescript/docs/ "${{ secrets.JS_JSONRPC_DOCS_SSH_USER }}@js.jsonrpc.delta.chat:"
 
   build-cffi:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    env:
+      OPENSSL_NO_VENDOR: ${{ vars.LINUX_RUNNER && '1' || '0' }}
     environment:
       name: cffi.delta.chat
       url: https://cffi.delta.chat/
