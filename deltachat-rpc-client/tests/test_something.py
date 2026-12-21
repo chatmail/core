@@ -1002,6 +1002,12 @@ def test_no_markseen_in_team_profile(team_profile, acf):
 
     message.mark_seen()
 
+    if not team_profile:
+        # Bob2 marks the message seen once Bob's own copy of the read receipt arrives.
+        bob2.wait_for_msgs_noticed_event()
+        assert message2.get_snapshot().state == MessageState.IN_SEEN
+        return
+
     # The MDN is queued in `smtp_mdns`, which is drained only after the regular
     # `smtp` queue, so "Outgoing message" would otherwise overtake it on the wire.
     # Wait for the read receipt to reach Alice before queueing "Outgoing message".
@@ -1017,11 +1023,7 @@ def test_no_markseen_in_team_profile(team_profile, acf):
         if outgoing.id != 0:
             break
     assert outgoing.get_snapshot().text == "Outgoing message"
-
-    if team_profile:
-        assert message2.get_snapshot().state == MessageState.IN_FRESH
-    else:
-        assert message2.get_snapshot().state == MessageState.IN_SEEN
+    assert message2.get_snapshot().state == MessageState.IN_FRESH
 
 
 def test_read_receipt(acf):
