@@ -1,5 +1,10 @@
 # Releasing a new version of chatmail core
 
+Please run `scripts/release.py` in order to release a new version.
+The guide here is kept for reference and in case you need to manually intervene.
+
+---
+
 For example, to release version 1.116.0 of the core, do the following steps.
 
 1. Resolve all [blocker issues](https://github.com/chatmail/core/labels/blocker).
