@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 
-import os
 import re
 import shutil
 import subprocess
 import sys
-from argparse import ArgumentParser
 from pathlib import Path
 
-REPO = "chatmail/core"
+REPO = "https://github.com/chatmail/core"
 
 
 def run(*cmd):
@@ -51,8 +49,19 @@ def check_git_state():
 
 
 def previous_version():
-    links = re.findall(r"^\[(\S+)\]: ", Path("CHANGELOG.md").read_text(), re.MULTILINE)
-    return links[-1]
+    tag = output("git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
+    return tag.removeprefix("v")
+
+
+def current_dev_version():
+    m = re.search(
+        r'^version = "(\d+\.\d+\.\d+)-dev"$',
+        Path("Cargo.toml").read_text(),
+        re.MULTILINE,
+    )
+    if m is None:
+        sys.exit("Cargo.toml contains no -dev version, e.g. 2.70.0-dev")
+    return m.group(1)
 
 
 def next_dev_version(version):
@@ -75,25 +84,19 @@ def open_blockers():
 
 
 def main():
-    parser = ArgumentParser(prog="release")
-    parser.add_argument("version", help="version to release, e.g. 2.70.0")
-    version = parser.parse_args().version
-    os.chdir(Path(__file__).parent.parent)
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        sys.exit(f"Invalid version {version!r}, expected something like 2.70.0")
-
     check_git_cliff()
     use_gh = gh_available()
     if not use_gh:
         print("`gh` is not installed or not logged in, so some steps use the web UI.")
     check_git_state()
 
+    version = current_dev_version()
     prev = previous_version()
     next_dev = next_dev_version(version)
     print(f"\nReleasing {version} (previous: {prev}, next: {next_dev}).")
     wait_for_enter("Is this correct?")
 
-    step(f"1. Resolve all blocker issues: https://github.com/{REPO}/labels/blocker")
+    step(f"1. Resolve all blocker issues: {REPO}/labels/blocker")
     if use_gh:
         while blockers := open_blockers():
             print(blockers)
@@ -108,7 +111,7 @@ def main():
 
     step("3. Add a link to compare previous with current version to CHANGELOG.md")
     with open("CHANGELOG.md", "a") as f:
-        f.write(f"[{version}]: https://github.com/{REPO}/compare/v{prev}..v{version}\n")
+        f.write(f"[{version}]: {REPO}/compare/v{prev}..v{version}\n")
     wait_for_enter("Review and, if needed, edit CHANGELOG.md.")
 
     step("4. Update the version")
@@ -122,7 +125,7 @@ def main():
 
     step("7. Once the commit passed CI, tag the release")
     commit = output("git", "rev-parse", "HEAD")
-    print(f"CI status: https://github.com/{REPO}/commit/{commit}")
+    print(f"CI status: {REPO}/commit/{commit}")
     wait_for_enter("Wait until CI passed.")
     run("git", "tag", "--annotate", f"v{version}", "-m", f"Release {version}")
 
@@ -134,8 +137,8 @@ def main():
         run("gh", "release", "create", f"v{version}", "--repo", REPO, "--notes", "")
     else:
         print(
-            f"Go to https://github.com/{REPO}/releases/new?tag=v{version},\n"
-            f"set the title to v{version}, leave the description empty,\n"
+            f"Go to {REPO}/releases/new?tag=v{version},\n"
+            f"set the title to v{version} and leave the description empty,\n"
             "and click 'Publish release'."
         )
         wait_for_enter("Create the GitHub release.")
@@ -145,11 +148,12 @@ def main():
 
     step("11. Commit and push the change")
     run("git", "commit", "-am", f"chore: bump version to {next_dev}")
+    run("git", "pull", "--rebase", "origin", "main")
     run("git", "push", "origin", "main")
 
     step("12. Check Windows binaries for false positive detections")
     print(
-        f"Once the binaries are published at https://github.com/{REPO}/releases/tag/v{version},\n"
+        f"Once the binaries are published at {REPO}/releases/tag/v{version},\n"
         "check the Windows binaries at https://www.virustotal.com/.\n"
         "See the end of RELEASE.md for the details\n"
         "and for what to do if there are false positive detections."
