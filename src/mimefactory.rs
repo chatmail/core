@@ -1489,6 +1489,7 @@ impl MimeFactory {
         let mut placeholdertext = None;
 
         if chat.typ == Chattype::Group {
+            ensure!(!chat.grpid.is_empty());
             headers.push((
                 "Chat-Group-ID",
                 mail_builder::headers::raw::Raw::new(chat.grpid.clone()).into(),

@@ -3926,6 +3926,7 @@ async fn set_chat_description_ext(
         chat.typ == Chattype::Group || chat.typ == Chattype::OutBroadcast,
         "Can only set description for groups / broadcasts"
     );
+    ensure!(!chat.grpid.is_empty());
     if !chat.is_self_in_chat(context).await? {
         context.emit_event(EventType::ErrorSelfNotInGroup(
             "Cannot set chat description; self not in group".into(),
@@ -4075,6 +4076,7 @@ pub async fn set_chat_profile_image(
         chat.typ == Chattype::Group || chat.typ == Chattype::OutBroadcast,
         "Can only set profile image for groups / broadcasts"
     );
+    ensure!(!chat.grpid.is_empty());
     /* we should respect this - whatever we send to the group, it gets discarded anyway! */
     if !chat.is_self_in_chat(context).await? {
         context.emit_event(EventType::ErrorSelfNotInGroup(

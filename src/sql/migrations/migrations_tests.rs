@@ -427,7 +427,6 @@ async fn test_mailinglist_becomes_group() -> Result<()> {
     Ok(())
 }
 
-/// TODO comment
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_adhoc_group_gets_grpid() -> Result<()> {
     let mut tcm = TestContextManager::new();
@@ -441,8 +440,8 @@ async fn test_adhoc_group_gets_grpid() -> Result<()> {
             .sql
             .transaction(|t| {
                 t.execute(
-                    "INSERT INTO chats (type, name, grpid) VALUES (?, 'Thread', '')",
-                    (Chattype::Group,),
+                    "INSERT INTO chats (type, name, grpid) VALUES (?, 'Thread', '120')",
+                    (),
                 )?;
                 let chat_id = ChatId::new(u32::try_from(t.last_insert_rowid())?);
                 t.execute(
@@ -460,6 +459,7 @@ async fn test_adhoc_group_gets_grpid() -> Result<()> {
         a.sql.run_migrations(a).await?;
         let chat = Chat::load_from_db(a, chat_id).await?;
         assert_eq!(tools::validate_id(&chat.grpid), true);
+        assert!(chat.grpid.starts_with("adhoc-"));
         assert!(chat::get_chat_contacts(a, chat_id).await?.is_empty());
         assert_eq!(chat.can_send(a).await?, false);
         chat_ids.push(chat_id);

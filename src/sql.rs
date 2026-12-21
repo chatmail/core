@@ -23,7 +23,7 @@ use crate::net::prune_connection_history;
 use crate::param::{Param, Params};
 use crate::pgp::autocrypt2;
 use crate::pgp::pgp_time;
-use crate::tools::{SystemTime, delete_file, time};
+use crate::tools::{SystemTime, create_id, delete_file, time};
 use crate::{location, stock_str};
 
 /// Extension to [`rusqlite::ToSql`] trait
@@ -220,28 +220,29 @@ impl Sql {
             .await
             .context("failed to run migrations")?;
 
-        // TODO comment
+        // By downgrading, receiving a mailinglist message or adhoc group message, and upgrading again,
+        // a user might get a chattype mailinglist=140 or legacy adhoc group in the database.
+        // We execute the following statements at every startup
+        // to make sure that loading the chat or chatlist doesn't fail.
+        // When DCBACKUP_VERSION is increased to more than 5,
+        // they can be moved to the regular migrations.
         if self
             .exists(
-                "SELECT COUNT(*) FROM chats WHERE type=140 OR (type=? AND grpid='' AND id>9)",
-                (Chattype::Group,),
+                "SELECT COUNT(*) FROM chats WHERE type=140 OR (type=120 AND grpid='' AND id>9)",
+                (),
             )
             .await?
         {
             self.transaction(|t| {
-                // By downgrading, receiving a mailinglist message, and upgrading again,
-                // a user might get a chattype mailinglist=140 in the database.
-                // The following statement makes sure that loading the chat or chatlist doesn't fail.
-                // When DCBACKUP_VERSION is increased to more than 5, this statement can be removed.
                 t.execute("UPDATE chats SET type=? WHERE type=140", (Chattype::Group,))?;
                 t.execute(
                     "DELETE FROM chats_contacts WHERE chat_id IN
-                     (SELECT id FROM chats WHERE type=? AND grpid='' AND id>9)",
-                    (Chattype::Group,),
+                     (SELECT id FROM chats WHERE type=120 AND grpid='' AND id>9)",
+                    (),
                 )?;
                 t.execute(
-                    "UPDATE chats SET grpid=hex(randomblob(16)) WHERE type=? AND grpid='' AND id>9",
-                    (Chattype::Group,),
+                    "UPDATE chats SET grpid=? WHERE type=120 AND grpid='' AND id>9",
+                    (format!("adhoc-{}", create_id()),),
                 )?;
                 Ok(())
             })

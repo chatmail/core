@@ -2033,7 +2033,7 @@ async fn test_group_needs_grpid() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_chat_get_color_encrypted() -> Result<()> {
+async fn test_chat_get_color() -> Result<()> {
     let mut tcm = TestContextManager::new();
     let t = &tcm.alice().await;
     let chat_id = create_group(t, "a chat").await?;
