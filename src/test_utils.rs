@@ -1023,18 +1023,6 @@ ORDER BY id"
         Chat::load_from_db(self, chat_id).await.unwrap()
     }
 
-    /// Creates or returns an existing [`Contact`] and single [`Chat`] with another email.
-    ///
-    /// This first creates a contact from the `name` and `addr` and then creates a single chat
-    /// with this contact.
-    pub async fn create_chat_with_contact(&self, name: &str, addr: &str) -> Chat {
-        let contact = Contact::create(self, name, addr)
-            .await
-            .expect("failed to create contact");
-        let chat_id = ChatId::create_for_contact(self, contact).await.unwrap();
-        Chat::load_from_db(self, chat_id).await.unwrap()
-    }
-
     /// Retrieves the "self" chat.
     pub async fn get_self_chat(&self) -> Chat {
         let chat_id = ChatId::create_for_contact(self, ContactId::SELF)

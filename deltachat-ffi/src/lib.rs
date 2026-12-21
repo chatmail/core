@@ -2063,26 +2063,6 @@ pub unsafe extern "C" fn dc_lookup_contact_id_by_addr(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dc_create_contact(
-    context: *mut dc_context_t,
-    name: *const libc::c_char,
-    addr: *const libc::c_char,
-) -> u32 {
-    if context.is_null() || addr.is_null() {
-        eprintln!("ignoring careless call to dc_create_contact()");
-        return 0;
-    }
-    let ctx = unsafe { &*context };
-    let name = to_string_lossy(name);
-
-    block_on(Contact::create(ctx, &name, &to_string_lossy(addr)))
-        .context("Cannot create contact")
-        .log_err(ctx)
-        .map(|id| id.to_u32())
-        .unwrap_or(0)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn dc_make_vcard(
     context: *mut dc_context_t,
     contact_id: u32,

@@ -174,28 +174,17 @@ class Account:
         self._rpc.wait_for_all_work_done(self.id)
         self.clear_all_events()
 
-    def create_contact(self, obj: Union[int, str, Contact, "Account"], name: Optional[str] = None) -> Contact:
-        """Create a new Contact or return an existing one.
+    def create_contact(self, account: "Account", name: Optional[str] = None) -> Contact:
+        """Create a new Contact for another account or return an existing one.
 
-        Calling this method will always result in the same
-        underlying contact id.  If there already is a Contact
-        with that e-mail address, it is unblocked and its display
-        name is updated if specified.
-
-        :param obj: email-address, contact id or account.
+        :param account: the other account.
         :param name: (optional) display name for this contact.
         """
-        if isinstance(obj, Account):
-            vcard = obj.self_contact.make_vcard()
-            [contact] = self.import_vcard(vcard)
-            if name:
-                contact.set_name(name)
-            return contact
-        if isinstance(obj, int):
-            obj = Contact(self, obj)
-        if isinstance(obj, Contact):
-            obj = obj.get_snapshot().address
-        return Contact(self, self._rpc.create_contact(self.id, obj, name))
+        vcard = account.self_contact.make_vcard()
+        [contact] = self.import_vcard(vcard)
+        if name:
+            contact.set_name(name)
+        return contact
 
     def make_vcard(self, contacts: list[Contact]) -> str:
         """Create vCard with the given contacts."""

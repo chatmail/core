@@ -13,7 +13,6 @@ use base64::Engine as _;
 pub use deltachat_contact_tools::may_be_valid_addr;
 use deltachat_contact_tools::{
     self as contact_tools, ContactAddress, VcardContact, addr_normalize, sanitize_name,
-    sanitize_name_and_addr,
 };
 use deltachat_derive::{FromSql, ToSql};
 use rusqlite::OptionalExtension;
@@ -638,7 +637,7 @@ pub enum Origin {
     /// or the key has not changed since the last scan.
     SecurejoinJoined = 0x0200_0000,
 
-    /// contact added manually by create_contact(), this should be the largest origin as otherwise the user cannot modify the names
+    /// contact added manually by the user, this should be the largest origin as otherwise the user cannot modify the names
     ManuallyCreated = 0x0400_0000,
 }
 
@@ -798,53 +797,6 @@ impl Contact {
     /// Unblock the given contact.
     pub async fn unblock(context: &Context, id: ContactId) -> Result<()> {
         set_blocked(context, Sync, id, false).await
-    }
-
-    /// Add a single contact as a result of an _explicit_ user action.
-    ///
-    /// We assume, the contact name, if any, is entered by the user and is used "as is" therefore,
-    /// normalize() is *not* called for the name. If the contact is blocked, it is unblocked.
-    ///
-    /// May result in a `#DC_EVENT_CONTACTS_CHANGED` event.
-    pub async fn create(context: &Context, name: &str, addr: &str) -> Result<ContactId> {
-        Self::create_ext(context, Sync, name, addr).await
-    }
-
-    pub(crate) async fn create_ext(
-        context: &Context,
-        sync: sync::Sync,
-        name: &str,
-        addr: &str,
-    ) -> Result<ContactId> {
-        let (name, addr) = sanitize_name_and_addr(name, addr);
-        let addr = ContactAddress::new(&addr)?;
-
-        let (contact_id, sth_modified) =
-            Contact::add_or_lookup(context, &name, &addr, Origin::ManuallyCreated)
-                .await
-                .context("add_or_lookup")?;
-        let blocked = Contact::is_blocked_load(context, contact_id).await?;
-        match sth_modified {
-            Modifier::None => {}
-            Modifier::Modified | Modifier::Created => {
-                context.emit_event(EventType::ContactsChanged(Some(contact_id)))
-            }
-        }
-        if blocked {
-            set_blocked(context, Nosync, contact_id, false).await?;
-        }
-
-        if sync.into() && sth_modified != Modifier::None {
-            chat::sync(
-                context,
-                chat::SyncId::ContactAddr(addr.to_string()),
-                chat::SyncAction::Rename(name.to_string()),
-            )
-            .await
-            .log_err(context)
-            .ok();
-        }
-        Ok(contact_id)
     }
 
     /// Mark messages from a contact as noticed.

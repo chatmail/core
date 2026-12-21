@@ -171,8 +171,8 @@ def test_logged_ac_process_ffi_failure(acfactory):
     # Start capturing events.
     ac1.log = cap.put
 
-    # cause any event eg contact added/changed
-    ac1.create_contact("something@example.org")
+    # cause any event eg chat created
+    ac1.create_group_chat("something")
     res = cap.get()
     assert "ac_process_ffi_event" in res
     assert "ZeroDivisionError" in res
