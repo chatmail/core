@@ -37,58 +37,44 @@ jobs:
     runs-on: ${{ vars.LINUX_RUNNER_LARGE || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
+      # Leave runners free for other workflows.
+      max-parallel: 4
       matrix:
-        installable:
-          # Ensure `nix develop` will work.
-          - devShells.x86_64-linux.default
-
-          - deltachat-python
-          - deltachat-repl
-          - deltachat-repl-aarch64-linux
-          - deltachat-repl-arm64-v8a-android
-          - deltachat-repl-armeabi-v7a-android
-          - deltachat-repl-armv6l-linux
-          - deltachat-repl-armv7l-linux
-          - deltachat-repl-i686-linux
-          - deltachat-repl-win32
-          - deltachat-repl-win64
-          - deltachat-repl-x86_64-linux
-          - deltachat-rpc-client
-          - deltachat-rpc-server
-          - deltachat-rpc-server-aarch64-linux
-          - deltachat-rpc-server-aarch64-linux-wheel
-          - deltachat-rpc-server-arm64-v8a-android
-          - deltachat-rpc-server-arm64-v8a-android-wheel
-          - deltachat-rpc-server-armeabi-v7a-android
-          - deltachat-rpc-server-armeabi-v7a-android-wheel
-          - deltachat-rpc-server-armv6l-linux
-          - deltachat-rpc-server-armv6l-linux-wheel
-          - deltachat-rpc-server-armv7l-linux
-          - deltachat-rpc-server-armv7l-linux-wheel
-          - deltachat-rpc-server-i686-linux
-          - deltachat-rpc-server-i686-linux-wheel
-          - deltachat-rpc-server-win32
-          - deltachat-rpc-server-win32-wheel
-          - deltachat-rpc-server-win64
-          - deltachat-rpc-server-win64-wheel
-          - deltachat-rpc-server-x86_64-linux
-          - deltachat-rpc-server-x86_64-linux-wheel
-          - docs
-          - libdeltachat
-          - python-docs
+        # One job per target, so its toolchain and dependencies are built once.
+        target:
+          - devshell
+          - native
+          - python
+          - aarch64-linux
+          - arm64-v8a-android
+          - armeabi-v7a-android
+          - armv6l-linux
+          - armv7l-linux
+          - i686-linux
+          - win32
+          - win64
+          - x86_64-linux
 
           # Fails to build
-          #- deltachat-repl-x86_64-android
-          #- deltachat-repl-x86-android
-          #- deltachat-rpc-server-x86_64-android
-          #- deltachat-rpc-server-x86-android
+          #- x86_64-android
+          #- x86-android
     steps:
       - uses: actions/checkout@v7
         with:
           show-progress: false
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - run: nix build .#${{ matrix.installable }}
+      - env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          case "$TARGET" in
+            # Ensure `nix develop` will work.
+            devshell) set -- devShells.x86_64-linux.default ;;
+            native) set -- deltachat-repl deltachat-rpc-server ;;
+            python) set -- libdeltachat deltachat-python python-docs docs deltachat-rpc-client ;;
+            *) set -- deltachat-repl-$TARGET deltachat-rpc-server-$TARGET deltachat-rpc-server-$TARGET-wheel ;;
+          esac
+          nix build "${@/#/.#}"
 
   build-macos:
     name: nix build on macOS
