@@ -440,7 +440,7 @@ async fn test_adhoc_group_gets_grpid() -> Result<()> {
             .sql
             .transaction(|t| {
                 t.execute(
-                    "INSERT INTO chats (type, name, grpid) VALUES (?, 'Thread', '120')",
+                    "INSERT INTO chats (type, name, grpid) VALUES (120, 'Thread', '')",
                     (),
                 )?;
                 let chat_id = ChatId::new(u32::try_from(t.last_insert_rowid())?);

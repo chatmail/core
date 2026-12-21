@@ -23,7 +23,7 @@ use crate::net::prune_connection_history;
 use crate::param::{Param, Params};
 use crate::pgp::autocrypt2;
 use crate::pgp::pgp_time;
-use crate::tools::{SystemTime, create_id, delete_file, time};
+use crate::tools::{SystemTime, delete_file, time};
 use crate::{location, stock_str};
 
 /// Extension to [`rusqlite::ToSql`] trait
@@ -241,8 +241,9 @@ impl Sql {
                     (),
                 )?;
                 t.execute(
-                    "UPDATE chats SET grpid=? WHERE type=120 AND grpid='' AND id>9",
-                    (format!("adhoc-{}", create_id()),),
+                    "UPDATE chats SET grpid='adhoc-' || hex(randomblob(12))
+                     WHERE type=120 AND grpid='' AND id>9",
+                    (),
                 )?;
                 Ok(())
             })
