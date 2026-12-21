@@ -48,6 +48,10 @@ jobs:
       matrix:
         # One job per target, so its toolchain and dependencies are built once.
         target:
+          # Their cross GCC builds from source, so they start first.
+          - armv7l-linux
+          - win32
+
           - devshell
           - native
           - python
@@ -55,9 +59,7 @@ jobs:
           - arm64-v8a-android
           - armeabi-v7a-android
           - armv6l-linux
-          - armv7l-linux
           - i686-linux
-          - win32
           - win64
           - x86_64-linux
 
