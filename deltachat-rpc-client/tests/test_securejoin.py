@@ -70,6 +70,23 @@ def test_qr_securejoin(acf):
     fiona.wait_for_securejoin_joiner_success()
 
 
+def test_qr_securejoin_before_inviter_online(acf, direct_imap) -> None:
+    """Test that a join request sent before the inviter first goes online is not lost."""
+    alice = acf.new_configured_account()
+    alice.stop_io()
+    qr_code = alice.create_group("Group").get_qr_code()
+    alice_direct_imap = direct_imap(alice)
+
+    bob = acf.get_online_account()
+    bob.secure_join(qr_code)
+    while not alice_direct_imap.get_all_messages():
+        time.sleep(1)
+
+    alice.start_io()
+    alice.wait_for_securejoin_inviter_success()
+    bob.wait_for_securejoin_joiner_success()
+
+
 def test_qr_securejoin_request_deleted_on_all_transports(acf):
     alice, bob = acf.get_online_accounts(2)
     alice.add_transport_from_qr(acf.get_account_qr())

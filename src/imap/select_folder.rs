@@ -93,8 +93,9 @@ impl ImapSession {
     /// Selects a folder optionally creating it and takes care of UIDVALIDITY changes. Returns false
     /// iff `folder` doesn't exist.
     ///
-    /// When selecting a folder for the first time, sets the uid_next to the current
-    /// mailbox.uid_next so that no old emails are fetched.
+    /// When selecting a folder for the first time, sets the uid_next to 1
+    /// so that messages which arrived before are fetched.
+    /// If UIDVALIDITY changed, sets it to the current mailbox.uid_next instead.
     ///
     /// Updates `self.new_mail` if folder was previously unselected
     /// and new mails are detected after selecting,
@@ -202,7 +203,11 @@ impl ImapSession {
 
         // ==============  uid_validity has changed or is being set the first time.  ==============
 
-        let new_uid_next = new_uid_next.unwrap_or_default();
+        let new_uid_next = if old_uid_validity == 0 {
+            1
+        } else {
+            new_uid_next.unwrap_or_default()
+        };
         set_uid_next(context, transport_id, folder, new_uid_next).await?;
         set_uidvalidity(context, transport_id, folder, new_uid_validity).await?;
         self.new_mail = true;
