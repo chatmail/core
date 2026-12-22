@@ -2,8 +2,14 @@ use std::path::PathBuf;
 use std::{env, fs};
 
 fn main() {
-    let out_path = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let target_path = out_path.join("../../..");
+    println!("cargo::rerun-if-env-changed=DC_PKGCONFIG_DIR");
+    println!("cargo::rerun-if-env-changed=PREFIX");
+    println!("cargo::rerun-if-env-changed=LIBDIR");
+    println!("cargo::rerun-if-env-changed=INCLUDEDIR");
+    let Ok(target_path) = env::var("DC_PKGCONFIG_DIR") else {
+        println!("cargo::warning=Not generating 'deltachat.pc' as DC_PKGCONFIG_DIR is not set");
+        return;
+    };
     let target_triple = env::var("TARGET").unwrap();
 
     // macOS or iOS, inherited from rpgp
@@ -21,15 +27,12 @@ fn main() {
         url = env::var("CARGO_PKG_HOMEPAGE").unwrap_or_else(|_| "".to_string()),
         version = env::var("CARGO_PKG_VERSION").unwrap(),
         libs_priv = libs_priv,
-        prefix = option_env!("PREFIX").unwrap_or_else(|| "/usr/local"),
-        libdir = option_env!("LIBDIR").unwrap_or_else(|| "/usr/local/lib"),
-        includedir = option_env!("INCLUDEDIR").unwrap_or_else(|| "/usr/local/include"),
+        prefix = env::var("PREFIX").unwrap_or_else(|_| "/usr/local".to_owned()),
+        libdir = env::var("LIBDIR").unwrap_or_else(|_| "/usr/local/lib".to_owned()),
+        includedir = env::var("INCLUDEDIR").unwrap_or_else(|_| "/usr/local/include".to_owned()),
     );
 
-    fs::create_dir_all(target_path.join("pkgconfig")).unwrap();
-    fs::write(
-        target_path.join("pkgconfig").join("deltachat.pc"),
-        pkg_config.as_bytes(),
-    )
-    .unwrap();
+    let target_path = PathBuf::from(target_path);
+    fs::create_dir_all(&target_path).unwrap();
+    fs::write(target_path.join("deltachat.pc"), pkg_config.as_bytes()).unwrap();
 }
