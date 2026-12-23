@@ -57,6 +57,9 @@ async fn create_context() -> Context {
         .await
         .unwrap();
 
+    deltachat::transport::add_pseudo_transport(&context, "bob@example.net")
+        .await
+        .unwrap();
     let secret = key_from_asc(include_str!("../test-data/key/bob-secret.asc")).unwrap();
     store_self_keypair(&context, &secret)
         .await
