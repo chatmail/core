@@ -1108,6 +1108,20 @@ async fn test_make_n_import_vcard() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_make_vcard_includes_secondary_self_addresses() -> Result<()> {
+    let bob = TestContext::new_bob().await;
+    crate::transport::add_pseudo_transport(&bob, "bob@second.example").await?;
+    let vcard = make_vcard(&bob, &[ContactId::SELF]).await?;
+    let parsed = contact_tools::parse_vcard(&vcard);
+
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].addr, "bob@example.net");
+    assert_eq!(parsed[0].remaining_addr, ["bob@second.example"]);
+
+    Ok(())
+}
+
 /// Tests importing a vCard with the same email address,
 /// but a new key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
