@@ -1,4 +1,4 @@
-{ pkgs, naersk, fenixPkgs, version }:
+{ pkgs, fenixPkgs, version, cargoLock }:
 packageName:
 let
   pkgsWin32 = pkgs.pkgsCross.mingw32;
@@ -8,9 +8,9 @@ let
     fenixPkgs.stable.cargo
     fenixPkgs.targets.${rustTarget}.stable.rust-std
   ];
-  naerskWin = pkgs.callPackage naersk {
-    cargo = toolchainWin;
+  rustPlatform = pkgsWin32.makeRustPlatform {
     rustc = toolchainWin;
+    cargo = toolchainWin;
   };
 
   # Get rid of MCF Gthread library.
@@ -35,35 +35,32 @@ let
   );
   targetCc = "${winCC}/bin/${winCC.targetPrefix}cc";
 in
-naerskWin.buildPackage {
+rustPlatform.buildRustPackage {
   pname = packageName;
-  cargoBuildOptions = x: x ++ [ "--package" packageName ];
-  inherit version;
-  strictDeps = true;
+  inherit version cargoLock;
   src = pkgs.lib.cleanSource ../.;
+  cargoBuildFlags = [ "--package" packageName ];
+
   nativeBuildInputs = [
-    pkgs.perl # Needed to build vendored OpenSSL.
-    pkgs.nasm # aws-lc-sys requires it
-  ];
-  depsBuildBuild = [
-    winCC
+    pkgsWin32.buildPackages.perl # Needed to build vendored OpenSSL.
+    pkgsWin32.buildPackages.nasm # aws-lc-sys requires it
   ];
   buildInputs = [
     pkgsWin32.windows.pthreads
   ];
+  depsBuildBuild = [
+    winCC
+  ];
   auditable = false; # Avoid cargo-auditable failures.
   doCheck = false; # Disable test as it requires network access.
 
-  CARGO_BUILD_TARGET = rustTarget;
-  TARGET_CC = "${targetCc}";
-  CFLAGS_i686_pc_windows_gnu = "-I${pkgsWin32.windows.pthreads}/include";
-  CARGO_BUILD_RUSTFLAGS = [
+  RUSTFLAGS = [
     "-C"
     "linker=${targetCc}"
     "-L"
     "native=${pkgsWin32.windows.pthreads}/lib"
   ];
 
-  CC = "${targetCc}";
-  LD = "${targetCc}";
+  # Similar to Cargo "strip = true"
+  stripAllList = [ "bin" ];
 }
