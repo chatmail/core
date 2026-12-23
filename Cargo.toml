@@ -37,6 +37,10 @@ opt-level = "z"
 codegen-units = 1
 strip = true
 
+# Reduces decryption benchmark time by 10-15%
+[profile.release.package.x25519-dalek]
+opt-level = "s"
+
 [dependencies]
 deltachat_derive = { path = "./deltachat_derive" }
 deltachat-contact-tools = { workspace = true }
