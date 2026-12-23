@@ -1,63 +1,65 @@
-{ pkgs, naersk, fenixPkgs, system, version, rustSrc, android }:
+{ nixpkgs, fenixPkgs, system, version, rustSrc, cargoLock }:
 arch: packageName:
 let
-  androidSdk = android.sdk.${system} (sdkPkgs:
-    builtins.attrValues {
-      inherit (sdkPkgs) ndk-27-2-12479018 cmdline-tools-latest;
-    });
-  androidNdkRoot = "${androidSdk}/share/android-sdk/ndk/27.2.12479018";
   androidAttrs = {
     armeabi-v7a = {
-      cc = "armv7a-linux-androideabi21-clang";
+      crossConfig = "armv7a-unknown-linux-androideabi";
       rustTarget = "armv7-linux-androideabi";
     };
     arm64-v8a = {
-      cc = "aarch64-linux-android21-clang";
+      crossConfig = "aarch64-unknown-linux-android";
       rustTarget = "aarch64-linux-android";
     };
     x86 = {
-      cc = "i686-linux-android21-clang";
+      crossConfig = "i686-unknown-linux-android";
       rustTarget = "i686-linux-android";
     };
     x86_64 = {
-      cc = "x86_64-linux-android21-clang";
+      crossConfig = "x86_64-unknown-linux-android";
       rustTarget = "x86_64-linux-android";
     };
   };
-
+  pkgsCross = import nixpkgs {
+    inherit system;
+    config = {
+      allowUnfree = true;
+      android_sdk.accept_license = true;
+    };
+    crossSystem = {
+      config = androidAttrs.${arch}.crossConfig;
+      androidSdkVersion = "21";
+      androidNdkVersion = "27";
+      useAndroidPrebuilt = true;
+      rust = {
+        rustcTarget = androidAttrs.${arch}.rustTarget;
+        rustcTargetSpec = androidAttrs.${arch}.rustTarget;
+        cargoShortTarget = androidAttrs.${arch}.rustTarget;
+      };
+    };
+  };
   rustTarget = androidAttrs.${arch}.rustTarget;
   toolchain = fenixPkgs.combine [
     fenixPkgs.stable.rustc
     fenixPkgs.stable.cargo
     fenixPkgs.targets.${rustTarget}.stable.rust-std
   ];
-  naersk-lib = pkgs.callPackage naersk {
+  rustPlatform = pkgsCross.makeRustPlatform {
     cargo = toolchain;
     rustc = toolchain;
   };
-  targetToolchain = "${androidNdkRoot}/toolchains/llvm/prebuilt/linux-x86_64";
-  targetCcName = androidAttrs.${arch}.cc;
-  targetCc = "${targetToolchain}/bin/${targetCcName}";
 in
-naersk-lib.buildPackage {
+rustPlatform.buildRustPackage {
   pname = packageName;
-  cargoBuildOptions = x: x ++ [ "--package" packageName ];
-  inherit version;
-  strictDeps = true;
+  inherit version cargoLock;
   src = rustSrc;
+  cargoBuildFlags = [ "--package" packageName ];
+
   nativeBuildInputs = [
-    pkgs.perl # Needed to build vendored OpenSSL.
+    pkgsCross.buildPackages.perl # Needed to build vendored OpenSSL.
   ];
   auditable = false; # Avoid cargo-auditable failures.
   doCheck = false; # Disable test as it requires network access.
 
-  CARGO_BUILD_TARGET = rustTarget;
-  TARGET_CC = "${targetCc}";
-  CARGO_BUILD_RUSTFLAGS = [
-    "-C"
-    "linker=${targetCc}"
-  ];
-
-  CC = "${targetCc}";
-  LD = "${targetCc}";
+  # Similar to Cargo "strip = true"
+  stripAllList = [ "bin" ];
 }
