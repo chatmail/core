@@ -90,7 +90,8 @@ const MAX_LATENCY: u32 = 10 * DAY;
 const MAX_RELAY_RETENTION: u32 = 20 * DAY;
 
 /// Primary key type.
-const KEY_TYPE: pgp::composed::KeyType = pgp::composed::KeyType::MlDsa65Ed25519;
+const KEY_TYPE: pgp::composed::KeyType =
+    pgp::composed::KeyType::ECDSA(pgp::crypto::ecc_curve::ECCCurve::P384);
 
 /// Hash algorithm for signatures.
 const HASH_ALGORITHM: HashAlgorithm = HashAlgorithm::Sha512;
@@ -455,7 +456,7 @@ fn is_autocrypt2_tsk(tsk: &SignedSecretKey) -> bool {
     if tsk.primary_key.version() != KeyVersion::V6
         || !matches!(
             tsk.primary_key.algorithm(),
-            PublicKeyAlgorithm::MlDsa65Ed25519 | PublicKeyAlgorithm::Ed25519
+            PublicKeyAlgorithm::ECDSA | PublicKeyAlgorithm::Ed25519
         )
         || tsk.primary_key.created_at() != WELL_KNOWN_TIMESTAMP
     {
