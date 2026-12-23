@@ -11,6 +11,8 @@ use crate::sanitize_name_and_addr;
 pub struct VcardContact {
     /// The email address, vcard property `email`
     pub addr: String,
+    /// Additional email addresses, also represented by vcard property `email`
+    pub remaining_addr: Vec<String>,
     /// This must be the name authorized by the contact itself, not a locally given name. Vcard
     /// property `fn`. Can be empty, one should use `display_name()` to obtain the display name.
     pub authname: String,
@@ -91,9 +93,12 @@ pub fn make_vcard(contacts: &[VcardContact]) -> String {
         res += &format!(
             "BEGIN:VCARD\r\n\
              VERSION:4.0\r\n\
-             EMAIL:{addr}\r\n\
-             FN:{display_name}\r\n"
+             EMAIL:{addr}\r\n"
         );
+        for addr in &c.remaining_addr {
+            res += &format!("EMAIL:{}\r\n", escape(addr));
+        }
+        res += &format!("FN:{display_name}\r\n");
         if let Some(key) = &c.key {
             res += &format!("KEY:data:application/pgp-keys;base64\\,{key}\r\n");
         }
@@ -222,7 +227,7 @@ pub fn parse_vcard(vcard: &str) -> Vec<VcardContact> {
         }
 
         let mut display_name = None;
-        let mut addr = None;
+        let mut addrs = Vec::new();
         let mut key = None;
         let mut photo = None;
         let mut biography = None;
@@ -238,7 +243,7 @@ pub fn parse_vcard(vcard: &str) -> Vec<VcardContact> {
             }
 
             if let Some((_params, email)) = vcard_property(line, "email") {
-                addr.get_or_insert(email);
+                addrs.push(email);
             } else if let Some((_params, name)) = vcard_property(line, "fn") {
                 display_name.get_or_insert(name);
             } else if let Some(k) = base64_key(line) {
@@ -250,14 +255,17 @@ pub fn parse_vcard(vcard: &str) -> Vec<VcardContact> {
             } else if let Some((_params, rev)) = vcard_property(line, "rev") {
                 datetime.get_or_insert(rev);
             } else if line.eq_ignore_ascii_case("END:VCARD") {
+                let mut addrs = addrs.into_iter();
                 let (authname, addr) = sanitize_name_and_addr(
                     &display_name.unwrap_or_default(),
-                    &addr.unwrap_or_default(),
+                    &addrs.next().unwrap_or_default(),
                 );
+                let remaining_addr = addrs.collect();
 
                 contacts.push(VcardContact {
                     authname,
                     addr,
+                    remaining_addr,
                     key: key.map(|s| s.to_string()),
                     profile_image: photo.map(|s| s.to_string()),
                     biography,

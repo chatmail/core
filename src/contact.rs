@@ -12,7 +12,7 @@ use async_channel::{self as channel, Receiver, Sender};
 use base64::Engine as _;
 pub use deltachat_contact_tools::may_be_valid_addr;
 use deltachat_contact_tools::{
-    self as contact_tools, ContactAddress, VcardContact, addr_normalize, sanitize_name,
+    self as contact_tools, ContactAddress, VcardContact, addr_cmp, addr_normalize, sanitize_name,
 };
 use deltachat_derive::{FromSql, ToSql};
 use rusqlite::OptionalExtension;
@@ -35,7 +35,7 @@ use crate::log::{LogExt, warn};
 use crate::message::MessageState;
 use crate::mimeparser::AvatarAction;
 use crate::param::{Param, Params};
-use crate::pgp::{addresses_from_public_key, merge_openpgp_certificates};
+use crate::pgp::{addresses_from_public_key, merge_openpgp_certificates, relay_addrs};
 use crate::sync::{self, Sync::*};
 use crate::tools::{SystemTime, duration_to_str, get_abs_path, normalize_text, time, to_lowercase};
 use crate::{chat, chatlist_events, ensure_and_debug_assert, stock_str};
@@ -308,10 +308,18 @@ pub async fn make_vcard(context: &Context, contacts: &[ContactId]) -> Result<Str
     let mut vcard_contacts = Vec::with_capacity(contacts.len());
     for id in contacts {
         let c = Contact::get_by_id(context, *id).await?;
-        let key = c
-            .public_key(context)
-            .await?
-            .map(|k| minimize_autocrypt_certificate(&k).to_base64());
+        let public_key = c.public_key(context).await?;
+        let remaining_addr = if *id == ContactId::SELF {
+            context.get_self_addrs().await?
+        } else if let Some(public_key) = &public_key {
+            relay_addrs(public_key, &c.addr)
+        } else {
+            Vec::new()
+        }
+        .into_iter()
+        .filter(|addr| !addr_cmp(addr, &c.addr))
+        .collect();
+        let key = public_key.map(|k| minimize_autocrypt_certificate(&k).to_base64());
         let profile_image = match c.get_profile_image_ext(context, false).await? {
             None => None,
             Some(path) => tokio::fs::read(path)
@@ -322,6 +330,7 @@ pub async fn make_vcard(context: &Context, contacts: &[ContactId]) -> Result<Str
         };
         vcard_contacts.push(VcardContact {
             addr: c.addr,
+            remaining_addr,
             authname: c.authname,
             key,
             profile_image,

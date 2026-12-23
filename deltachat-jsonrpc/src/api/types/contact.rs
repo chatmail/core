@@ -80,6 +80,8 @@ impl ContactObject {
 pub struct VcardContact {
     /// Email address.
     addr: String,
+    /// Additional email addresses.
+    remaining_addr: Vec<String>,
     /// The contact's name, or the email address if no name was given.
     display_name: String,
     /// Public PGP key in Base64.
@@ -104,6 +106,7 @@ impl From<deltachat_contact_tools::VcardContact> for VcardContact {
         let color = deltachat::contact::get_color(is_self, &vc.addr, &fpr);
         Self {
             addr: vc.addr,
+            remaining_addr: vc.remaining_addr,
             display_name,
             key: vc.key,
             profile_image: vc.profile_image,

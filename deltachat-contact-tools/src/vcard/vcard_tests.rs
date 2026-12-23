@@ -88,6 +88,7 @@ fn test_make_and_parse_vcard() {
     let contacts = [
         VcardContact {
             addr: "alice@example.org".to_string(),
+            remaining_addr: vec!["alice@second.example".to_string()],
             authname: "Alice Wonderland".to_string(),
             key: Some("[base64-data]".to_string()),
             profile_image: Some("image in Base64".to_string()),
@@ -96,6 +97,7 @@ fn test_make_and_parse_vcard() {
         },
         VcardContact {
             addr: "bob@example.com".to_string(),
+            remaining_addr: vec![],
             authname: "".to_string(),
             key: None,
             profile_image: None,
@@ -107,6 +109,7 @@ fn test_make_and_parse_vcard() {
         "BEGIN:VCARD\r\n\
              VERSION:4.0\r\n\
              EMAIL:alice@example.org\r\n\
+             EMAIL:alice@second.example\r\n\
              FN:Alice Wonderland\r\n\
              KEY:data:application/pgp-keys;base64\\,[base64-data]\r\n\
              PHOTO:data:image/jpeg;base64\\,image in Base64\r\n\
@@ -132,6 +135,7 @@ fn test_make_and_parse_vcard() {
         assert_eq!(parsed.len(), contacts.len());
         for i in 0..parsed.len() {
             assert_eq!(parsed[i].addr, contacts[i].addr);
+            assert_eq!(parsed[i].remaining_addr, contacts[i].remaining_addr);
             assert_eq!(parsed[i].authname, contacts[i].authname);
             assert_eq!(parsed[i].key, contacts[i].key);
             assert_eq!(parsed[i].profile_image, contacts[i].profile_image);
@@ -141,6 +145,26 @@ fn test_make_and_parse_vcard() {
             );
         }
     }
+}
+
+#[test]
+fn test_vcard_multiple_emails() {
+    let contacts = parse_vcard(
+        "BEGIN:VCARD\r\n\
+         VERSION:4.0\r\n\
+         EMAIL;PREF=1:alice@example.org\r\n\
+         EMAIL:alice@second.example\r\n\
+         EMAIL:alice@third.example\r\n\
+         FN:Alice\r\n\
+         END:VCARD\r\n",
+    );
+
+    assert_eq!(contacts.len(), 1);
+    assert_eq!(contacts[0].addr, "alice@example.org");
+    assert_eq!(
+        contacts[0].remaining_addr,
+        ["alice@second.example", "alice@third.example"]
+    );
 }
 
 #[test]
