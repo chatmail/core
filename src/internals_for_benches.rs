@@ -5,6 +5,7 @@ use anyhow::{Result, ensure};
 use deltachat_contact_tools::EmailAddress;
 
 use crate::chat::ChatId;
+use crate::constants::Chattype;
 use crate::context::Context;
 use crate::key;
 use crate::key::DcKey;
@@ -27,6 +28,18 @@ pub async fn parse_and_get_text(context: &Context, imf_raw: &[u8]) -> Result<Str
 }
 
 pub async fn save_broadcast_secret(context: &Context, chat_id: ChatId, secret: &str) -> Result<()> {
+    // Create fake chat if it does not exist yet.
+    context
+        .sql()
+        .execute(
+            "INSERT OR IGNORE INTO chats (id, type, name) VALUES (?, ?, ?)",
+            (
+                chat_id,
+                Chattype::OutBroadcast,
+                format!("channel {}", chat_id),
+            ),
+        )
+        .await?;
     crate::chat::save_broadcast_secret(context, chat_id, secret).await
 }
 
