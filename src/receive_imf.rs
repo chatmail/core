@@ -2275,7 +2275,6 @@ async fn create_group(
     let mut chat_id_blocked = Default::default();
 
     if !mime_parser.is_mailinglist_message()
-            && !grpid.is_empty()
             && mime_parser.get_header(HeaderDef::ChatGroupName).is_some()
             // otherwise, a pending "quit" message may pop up
             && mime_parser.get_header(HeaderDef::ChatGroupMemberRemoved).is_none()
@@ -2469,7 +2468,8 @@ async fn apply_group_changes(
     is_chat_created: bool,
 ) -> Result<GroupChangesInfo> {
     let from_is_key_contact = Contact::get_by_id(context, from_id).await?.is_key_contact();
-    ensure!(from_is_key_contact || chat.grpid.is_empty());
+    ensure!(from_is_key_contact);
+    ensure!(!chat.grpid.is_empty());
     let to_ids_flat: Vec<ContactId> = to_ids.iter().filter_map(|x| *x).collect();
     ensure!(chat.typ == Chattype::Group);
     ensure!(!chat.id.is_special());
@@ -2549,18 +2549,13 @@ async fn apply_group_changes(
 
     if is_from_in_chat {
         // Avoid insertion of `from_id` into a group with inappropriate encryption state.
-        if from_is_key_contact != chat.grpid.is_empty()
-            && chat.member_list_is_stale(context).await?
-        {
+        if chat.member_list_is_stale(context).await? {
             info!(context, "Member list is stale.");
             let mut new_members: BTreeSet<ContactId> =
                 BTreeSet::from_iter(to_ids_flat.iter().copied());
             new_members.insert(ContactId::SELF);
             if !from_id.is_special() {
                 new_members.insert(from_id);
-            }
-            if mime_parser.was_encrypted() && chat.grpid.is_empty() {
-                new_members.remove(&ContactId::SELF);
             }
             context
                 .sql
@@ -2609,7 +2604,7 @@ async fn apply_group_changes(
             if self_added {
                 new_members = BTreeSet::from_iter(to_ids_flat.iter().copied());
                 new_members.insert(ContactId::SELF);
-                if !from_id.is_special() && from_is_key_contact != chat.grpid.is_empty() {
+                if !from_id.is_special() {
                     new_members.insert(from_id);
                 }
             } else {
@@ -2631,10 +2626,6 @@ async fn apply_group_changes(
             // Apply explicit removal if any.
             if let Some(removed_id) = removed_id {
                 new_members.remove(&removed_id);
-            }
-
-            if mime_parser.was_encrypted() && chat.grpid.is_empty() {
-                new_members.remove(&ContactId::SELF);
             }
 
             if new_members != chat_contacts {

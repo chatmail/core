@@ -87,11 +87,6 @@ pub async fn get_securejoin_qr(context: &Context, chat: Option<ChatId>) -> Resul
                 "Can't generate SecureJoin QR code for chat {id} of type {}",
                 chat.typ
             );
-            if chat.grpid.is_empty() {
-                let err = format!("Can't generate QR code, chat {id} is a email thread");
-                error!(context, "get_securejoin_qr: {}.", err);
-                bail!(err);
-            }
             if !chat.is_self_in_chat(context).await? {
                 let err = format!("Can't generate QR code, self is not a member of chat {id}");
                 error!(context, "get_securejoin_qr: {err}.");

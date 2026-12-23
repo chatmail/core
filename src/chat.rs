@@ -178,17 +178,6 @@ impl ChatId {
         self == Self::ALLDONE_HINT
     }
 
-    /// Returns [`ChatId`] of a chat that `msg` belongs to.
-    pub(crate) fn lookup_by_message(msg: &Message) -> Option<Self> {
-        if msg.chat_id == Self::TRASH {
-            return None;
-        }
-        if msg.download_state == DownloadState::Undecipherable {
-            return None;
-        }
-        Some(msg.chat_id)
-    }
-
     /// Returns the [`ChatId`] for the single chat with `contact_id`
     /// if it exists and is not blocked.
     ///
@@ -1016,20 +1005,12 @@ SELECT id, rfc724_mid, pre_rfc724_mid, timestamp, ?, 1 FROM msgs WHERE chat_id=?
         Ok(self.get_param(context).await?.exists(Param::Devicetalk))
     }
 
-    async fn parent_query<T, F>(
+    async fn get_parent_mime_headers(
         self,
         context: &Context,
-        fields: &str,
-        state_out_min: MessageState,
-        f: F,
-    ) -> Result<Option<T>>
-    where
-        F: Send + FnOnce(&rusqlite::Row) -> rusqlite::Result<T>,
-        T: Send + 'static,
-    {
-        let sql = &context.sql;
+    ) -> Result<Option<(String, String, String)>> {
         let query = format!(
-            "SELECT {fields} \
+            "SELECT rfc724_mid, mime_in_reply_to, IFNULL(mime_references, '') \
              FROM msgs \
              WHERE chat_id=? \
              AND ((state BETWEEN {} AND {}) OR (state >= {})) \
@@ -1040,7 +1021,7 @@ SELECT id, rfc724_mid, pre_rfc724_mid, timestamp, ?, 1 FROM msgs WHERE chat_id=?
              LIMIT 1;",
             MessageState::InFresh as u32,
             MessageState::InSeen as u32,
-            state_out_min as u32,
+            MessageState::OutPending as u32,
             // Do not reply to not fully downloaded messages. Such a message could be a group chat
             // message that we assigned to a single chat.
             DownloadState::Done as u32,
@@ -1048,26 +1029,15 @@ SELECT id, rfc724_mid, pre_rfc724_mid, timestamp, ?, 1 FROM msgs WHERE chat_id=?
             // and have Message-IDs unknown to other chat members.
             ContactId::INFO.to_u32(),
         );
-        sql.query_row_optional(&query, (self,), f).await
-    }
-
-    async fn get_parent_mime_headers(
-        self,
-        context: &Context,
-        state_out_min: MessageState,
-    ) -> Result<Option<(String, String, String)>> {
-        self.parent_query(
-            context,
-            "rfc724_mid, mime_in_reply_to, IFNULL(mime_references, '')",
-            state_out_min,
-            |row: &rusqlite::Row| {
+        context
+            .sql
+            .query_row_optional(&query, (self,), |row| {
                 let rfc724_mid: String = row.get(0)?;
                 let mime_in_reply_to: String = row.get(1)?;
                 let mime_references: String = row.get(2)?;
                 Ok((rfc724_mid, mime_in_reply_to, mime_references))
-            },
-        )
-        .await
+            })
+            .await
     }
 
     /// Returns multi-line text summary of encryption preferences of all chat contacts.
@@ -1239,8 +1209,7 @@ pub struct Chat {
     /// Whether the chat is archived or pinned.
     pub visibility: ChatVisibility,
 
-    /// Group ID. Empty for single chats and
-    /// legacy ad-hoc groups.
+    /// Group ID. Empty for single chats.
     pub grpid: String,
 
     /// Whether the chat is blocked, unblocked or a contact request.
@@ -1464,7 +1433,7 @@ impl Chat {
     ///
     /// For single chats, the color is calculated from the contact's address
     /// for address-contacts and from the OpenPGP key fingerprint for key-contacts.
-    /// For group chats the color is calculated from the grpid, if present, or the chat name.
+    /// For group chats the color is calculated from the grpid.
     pub async fn get_color(&self, context: &Context) -> Result<u32> {
         let mut color = 0;
 
@@ -1475,10 +1444,8 @@ impl Chat {
             {
                 color = contact.get_color();
             }
-        } else if !self.grpid.is_empty() {
-            color = str_to_color(&self.grpid);
         } else {
-            color = str_to_color(&self.name);
+            color = str_to_color(&self.grpid);
         }
 
         Ok(color)
@@ -1629,14 +1596,11 @@ impl Chat {
             new_references = String::new();
         } else if let Some((parent_rfc724_mid, parent_in_reply_to, parent_references)) =
             // We don't filter `OutPending` and `OutFailed` messages because the new message for
-            // which `parent_query()` is done may assume that it will be received in a context
+            // which `get_parent_mime_headers()` is done may assume that it will be received in a context
             // affected by those messages, e.g. they could add new members to a group and the
             // new message will contain them in "To:". Anyway recipients must be prepared to
             // orphaned references.
-            self
-                .id
-                .get_parent_mime_headers(context, MessageState::OutPending)
-                .await?
+            self.id.get_parent_mime_headers(context).await?
         {
             // "In-Reply-To:" is not changed if it is set manually.
             // This does not affect "References:" header, it will contain "default parent" (the
@@ -1892,26 +1856,7 @@ impl Chat {
                 Ok(r)
             }
             Chattype::OutBroadcast | Chattype::InBroadcast | Chattype::Group => {
-                if !self.grpid.is_empty() {
-                    return Ok(Some(SyncId::Grpid(self.grpid.clone())));
-                }
-
-                let Some((parent_rfc724_mid, parent_in_reply_to, _)) = self
-                    .id
-                    .get_parent_mime_headers(context, MessageState::OutDelivered)
-                    .await?
-                else {
-                    warn!(
-                        context,
-                        "Chat::get_sync_id({}): No good message identifying the chat found.",
-                        self.id
-                    );
-                    return Ok(None);
-                };
-                Ok(Some(SyncId::Msgids(vec![
-                    parent_in_reply_to,
-                    parent_rfc724_mid,
-                ])))
+                Ok(Some(SyncId::Grpid(self.grpid.clone())))
             }
         }
     }
@@ -3981,10 +3926,7 @@ async fn set_chat_description_ext(
         chat.typ == Chattype::Group || chat.typ == Chattype::OutBroadcast,
         "Can only set description for groups / broadcasts"
     );
-    ensure!(
-        !chat.grpid.is_empty(),
-        "Cannot set description for ad hoc groups"
-    );
+    ensure!(!chat.grpid.is_empty());
     if !chat.is_self_in_chat(context).await? {
         context.emit_event(EventType::ErrorSelfNotInGroup(
             "Cannot set chat description; self not in group".into(),
@@ -4134,10 +4076,7 @@ pub async fn set_chat_profile_image(
         chat.typ == Chattype::Group || chat.typ == Chattype::OutBroadcast,
         "Can only set profile image for groups / broadcasts"
     );
-    ensure!(
-        !chat.grpid.is_empty(),
-        "Cannot set profile image for ad hoc groups"
-    );
+    ensure!(!chat.grpid.is_empty());
     /* we should respect this - whatever we send to the group, it gets discarded anyway! */
     if !chat.is_self_in_chat(context).await? {
         context.emit_event(EventType::ErrorSelfNotInGroup(
@@ -4835,8 +4774,6 @@ pub(crate) enum SyncId {
     ContactFingerprint(String),
 
     Grpid(String),
-    /// "Message-ID"-s, from oldest to latest. Used for ad-hoc groups.
-    Msgids(Vec<String>),
 
     /// Special id for device chat.
     Device,
@@ -4951,13 +4888,6 @@ impl Context {
                     .await?
                     .with_context(|| format!("No chat for grpid '{grpid}'"))?
                     .0
-            }
-            SyncId::Msgids(msgids) => {
-                let msg = message::get_by_rfc724_mids(self, msgids)
-                    .await?
-                    .with_context(|| format!("No message found for Message-IDs {msgids:?}"))?;
-                ChatId::lookup_by_message(&msg)
-                    .with_context(|| format!("No chat found for Message-IDs {msgids:?}"))?
             }
             SyncId::Device => ChatId::get_for_contact(self, ContactId::DEVICE).await?,
         };
