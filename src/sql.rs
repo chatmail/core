@@ -226,29 +226,21 @@ impl Sql {
         // to make sure that loading the chat or chatlist doesn't fail.
         // When DCBACKUP_VERSION is increased to more than 5,
         // they can be moved to the regular migrations.
-        if self
-            .exists(
-                "SELECT COUNT(*) FROM chats WHERE type=140 OR (type=120 AND grpid='' AND id>9)",
-                (),
-            )
-            .await?
-        {
-            self.transaction(|t| {
-                t.execute("UPDATE chats SET type=? WHERE type=140", (Chattype::Group,))?;
-                t.execute(
-                    "DELETE FROM chats_contacts WHERE chat_id IN
+        self.transaction(|t| {
+            t.execute("UPDATE chats SET type=? WHERE type=140", (Chattype::Group,))?;
+            t.execute(
+                "DELETE FROM chats_contacts WHERE chat_id IN
                      (SELECT id FROM chats WHERE type=120 AND grpid='' AND id>9)",
-                    (),
-                )?;
-                t.execute(
-                    "UPDATE chats SET grpid='adhoc-' || hex(randomblob(12))
+                (),
+            )?;
+            t.execute(
+                "UPDATE chats SET grpid='adhoc-' || hex(randomblob(12))
                      WHERE type=120 AND grpid='' AND id>9",
-                    (),
-                )?;
-                Ok(())
-            })
-            .await?;
-        }
+                (),
+            )?;
+            Ok(())
+        })
+        .await?;
 
         // (2) updates that require high-level objects
         // the structure is complete now and all objects are usable
