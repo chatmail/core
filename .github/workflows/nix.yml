@@ -20,7 +20,7 @@ permissions: {}
 
 jobs:
   format:
-    name: check flake formatting
+    name: lint and check flake formatting
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -29,6 +29,8 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: nix fmt flake.nix nix/ -- --check
+      - run: nix run --inputs-from . nixpkgs#statix -- check .
+      - run: nix run --inputs-from . nixpkgs#deadnix -- --fail .
 
   build:
     name: nix build
