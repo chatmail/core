@@ -1,4 +1,4 @@
-{ pkgs, naersk, fenixPkgs, system, version }:
+{ pkgs, naersk, fenixPkgs, version }:
 packageName:
 let
   pkgsWin32 = pkgs.pkgsCross.mingw32;

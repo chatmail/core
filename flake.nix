@@ -13,11 +13,10 @@
     android.inputs.nixpkgs.follows = "nixpkgs";
     android.inputs.flake-utils.follows = "flake-utils";
   };
-  outputs = { self, nixpkgs, flake-utils, nix-filter, naersk, fenix, android }:
+  outputs = { nixpkgs, flake-utils, nix-filter, naersk, fenix, android, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
-        inherit (pkgs.stdenv) isDarwin;
         fenixPkgs = fenix.packages.${system};
         fenixToolchain = fenixPkgs.combine [
           fenixPkgs.stable.rustc
@@ -90,11 +89,11 @@
           };
 
         mkWin64RustPackage = pkgs.callPackage ./nix/win64-package.nix {
-          inherit naersk system fenixPkgs version;
+          inherit naersk fenixPkgs version;
         };
 
         mkWin32RustPackage = pkgs.callPackage ./nix/win32-package.nix {
-          inherit naersk system fenixPkgs version;
+          inherit naersk fenixPkgs version;
         };
 
         mkCrossRustPackage = pkgs.callPackage ./nix/cross-rust-package.nix {
