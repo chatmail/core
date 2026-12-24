@@ -1662,9 +1662,12 @@ async fn add_parts(
         chat_id
     };
 
-    for (i, (group_changes_msg, cmd, added_removed_id)) in
-        group_changes.extra_msgs.into_iter().enumerate()
-    {
+    for (group_changes_msg, cmd, added_removed_id) in group_changes.extra_msgs {
+        let fpr = match added_removed_id {
+            Some(id) => Contact::get_by_id(context, id).await?.fingerprint(),
+            None => None, // at most once per message: only pushed for the single `better_msg` above
+        }
+        .map_or("nocontact".to_string(), |f| f.hex());
         chat::add_info_msg_with_cmd(
             context,
             chat_id,
@@ -1675,7 +1678,7 @@ async fn add_parts(
             None,
             None,
             added_removed_id,
-            Some(&format!("extra-group-change-{i}.{rfc724_mid}")),
+            Some(&format!("extra-group-change-{fpr}.{rfc724_mid}")),
         )
         .await?;
     }
