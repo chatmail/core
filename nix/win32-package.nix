@@ -21,12 +21,12 @@ let
   # Use DWARF-2 instead of SJLJ for exception handling.
   winCC = pkgsWin32.buildPackages.wrapCC (
     (pkgsWin32.buildPackages.gcc-unwrapped.override
-      ({
+      {
         threadsCross = {
           model = "win32";
           package = null;
         };
-      })).overrideAttrs (oldAttr: {
+      }).overrideAttrs (oldAttr: {
       configureFlags = oldAttr.configureFlags ++ [
         "--disable-sjlj-exceptions"
         "--with-dwarf2"

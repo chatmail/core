@@ -1,9 +1,9 @@
 { pkgs, fenixToolchain, rustSrc, cargoLock, fenixPkgs, version }:
 let
-  rustPlatform = (pkgs.makeRustPlatform {
+  rustPlatform = pkgs.makeRustPlatform {
     cargo = fenixToolchain;
     rustc = fenixToolchain;
-  });
+  };
 in
 pkgs.stdenv.mkDerivation {
   pname = "libdeltachat";

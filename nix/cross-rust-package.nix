@@ -3,7 +3,7 @@ arch: packageName:
 let
   crossTarget = arch2targets."${arch}";
   pkgsCross = import nixpkgs {
-    system = system;
+    inherit system;
     crossSystem.config = crossTarget;
   };
   rustTarget = pkgsCross.stdenv.hostPlatform.rust.rustcTarget;
