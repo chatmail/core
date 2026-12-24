@@ -40,7 +40,7 @@ jobs:
 
   build:
     name: nix build
-    runs-on: ${{ vars.LINUX_RUNNER_LARGE || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       # Leave runners free for other workflows.
@@ -72,12 +72,6 @@ jobs:
           show-progress: false
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        with:
-          # merl1's nix cache, read-only, on merl1's own runners only.
-          extra_nix_config: |
-            ${{ runner.environment == 'self-hosted' && vars.NIX_CACHE && format('extra-substituters = {0}', vars.NIX_CACHE) || '' }}
-            ${{ runner.environment == 'self-hosted' && vars.NIX_CACHE && format('extra-trusted-public-keys = {0}', vars.NIX_CACHE_KEY_X86_64) || '' }}
-            ${{ runner.environment == 'self-hosted' && vars.NIX_CACHE && 'connect-timeout = 5' || '' }}
       - env:
           TARGET: ${{ matrix.target }}
         run: |
