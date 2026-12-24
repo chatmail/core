@@ -2939,6 +2939,50 @@ async fn test_delete_info_extra_member_added() -> Result<()> {
     deleted_info_and_check_deletions(bob, bob_chat_id, bob2, bob2_chat_id).await
 }
 
+/// Test that deleting one of several extra info messages deletes the same one on the other device,
+/// even if the contact IDs are ordered differently there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_delete_info_two_extra_members_added() -> Result<()> {
+    let mut tcm = TestContextManager::new();
+    let alice = &tcm.alice().await;
+    let bob = &tcm.bob().await;
+    let bob2 = &tcm.bob().await;
+    let charlie = &tcm.charlie().await;
+    let fiona = &tcm.fiona().await;
+
+    // Contact IDs are assigned in order of creation:
+    // Charlie gets the lower one on `bob`, Fiona gets the lower one on `bob2`
+    bob.add_or_lookup_contact_id(charlie).await;
+    bob2.add_or_lookup_contact_id(fiona).await;
+
+    let alice_chat_id = alice.create_group_with_members("grp", &[bob]).await;
+    let sent = alice.send_text(alice_chat_id, "hello to some").await;
+    bob.recv_msg(&sent).await;
+    bob2.recv_msg(&sent).await;
+    for add_member in [charlie, fiona] {
+        let add_member_id = alice.add_or_lookup_contact_id(add_member).await;
+        add_contact_to_chat(alice, alice_chat_id, add_member_id).await?;
+        alice.pop_sent_msg().await; // Bob does not get these additions
+    }
+    let sent = alice.send_text(alice_chat_id, "welcome to all").await;
+    let bob_chat_id = bob.recv_msg(&sent).await.chat_id;
+    let bob2_chat_id = bob2.recv_msg(&sent).await.chat_id;
+
+    // Messages are: e2ee-info, "hello", two "member added" in different order, "welcome"
+    let info = test_utils::get_chat_msg(bob, bob_chat_id, 2, 5).await;
+    let info2 = test_utils::get_chat_msg(bob2, bob2_chat_id, 2, 5).await;
+    assert_ne!(info.text, info2.text);
+    bob.set_config_bool(Config::SyncMsgs, true).await?;
+    bob2.set_config_bool(Config::SyncMsgs, true).await?;
+    message::delete_msgs(bob, &[info.id]).await?;
+    test_utils::sync(bob, bob2).await;
+
+    let remaining = test_utils::get_chat_msg(bob, bob_chat_id, 2, 4).await;
+    let remaining2 = test_utils::get_chat_msg(bob2, bob2_chat_id, 2, 4).await;
+    assert_eq!(remaining.text, remaining2.text);
+    Ok(())
+}
+
 /// Test that deletion of info messages about implicit ephemeral timer info messages affect all devices
 /// (the info messages need to have the same Message-ID on all devices to make that work)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
