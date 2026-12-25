@@ -4627,7 +4627,7 @@ pub(crate) async fn add_info_msg_with_cmd(
     from_id: Option<ContactId>,
     added_removed_id: Option<ContactId>,
     // Message-ID to use, or None to create a random one
-    // (random ones differ between devices and makes synchronized deletion impossible)
+    // (random ones differ between devices and make synchronized deletion impossible)
     rfc724_mid: Option<&str>,
 ) -> Result<MsgId> {
     let rfc724_mid = rfc724_mid.map_or_else(create_outgoing_rfc724_mid, str::to_string);

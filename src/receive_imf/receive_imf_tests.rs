@@ -2883,36 +2883,6 @@ pub(crate) async fn first_row_in_smtp_queue(context: &TestContext) -> (MsgId, St
     (msg_id, rendered_mail.message)
 }
 
-/// Deletes the last info message from a given chat,
-/// syncs to the other device,
-/// and asserts that the info message is deleted there as well
-async fn deleted_info_and_check_deletions(
-    bob: &TestContext,
-    bob_chat_id: ChatId,
-    bob2: &TestContext,
-    bob2_chat_id: ChatId,
-) -> Result<()> {
-    async fn get_info_before_last_msg(t: &TestContext, chat_id: ChatId) -> Message {
-        let cnt = get_chat_msgs(t, chat_id).await.unwrap().len();
-        let info_msg = test_utils::get_chat_msg(t, chat_id, cnt - 2, cnt).await;
-        assert!(info_msg.is_info());
-        info_msg
-    }
-
-    let info1 = get_info_before_last_msg(bob, bob_chat_id).await;
-    let info2 = get_info_before_last_msg(bob2, bob2_chat_id).await;
-    assert_eq!(info1.text, info2.text);
-
-    bob.set_config_bool(Config::SyncMsgs, true).await?;
-    bob2.set_config_bool(Config::SyncMsgs, true).await?;
-    message::delete_msgs(bob, &[info1.id]).await?;
-    let cnt = bob2_chat_id.get_msg_cnt(bob2).await?;
-    test_utils::sync(bob, bob2).await;
-
-    assert_eq!(bob2_chat_id.get_msg_cnt(bob2).await?, cnt - 1);
-    Ok(())
-}
-
 /// Test that deleting one of several extra info messages deletes the same one on the other device,
 /// even if the contact IDs are ordered differently there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2980,5 +2950,16 @@ async fn test_delete_info_implicit_ephemeral_timer() -> Result<()> {
     let sent = alice.send_text(alice_chat_id, "still there?").await;
     bob.recv_msg(&sent).await;
     bob2.recv_msg(&sent).await;
-    deleted_info_and_check_deletions(bob, bob_chat_id, bob2, bob2_chat_id).await
+
+    // Messages are: e2ee-info, "hi", "timer changed", "still there?"
+    let info = test_utils::get_chat_msg(bob, bob_chat_id, 2, 4).await;
+    assert!(info.is_info());
+    bob.set_config_bool(Config::SyncMsgs, true).await?;
+    bob2.set_config_bool(Config::SyncMsgs, true).await?;
+    message::delete_msgs(bob, &[info.id]).await?;
+    test_utils::sync(bob, bob2).await;
+
+    let remaining = test_utils::get_chat_msg(bob2, bob2_chat_id, 2, 3).await;
+    assert_eq!(remaining.text, "still there?");
+    Ok(())
 }
