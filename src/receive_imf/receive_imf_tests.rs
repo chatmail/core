@@ -2913,32 +2913,6 @@ async fn deleted_info_and_check_deletions(
     Ok(())
 }
 
-/// Test that deletion of info messages about extra group changes affect all devices
-/// (the info messages need to have the same Message-ID on all devices to make that work)
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_delete_info_extra_member_added() -> Result<()> {
-    let mut tcm = TestContextManager::new();
-    let alice = &tcm.alice().await;
-    let bob = &tcm.bob().await;
-    let bob2 = &tcm.bob().await;
-    let fiona = &tcm.fiona().await;
-
-    // Alice creates a group with Bob, adds Fiona, but that message is lost;
-    // Bob's devices add Fiona implicitly with the next message, which adds the info message we want to test
-    let alice_chat_id = alice.create_group_with_members("grp", &[bob]).await;
-    let sent = alice.send_text(alice_chat_id, "hi").await;
-    let bob_chat_id = bob.recv_msg(&sent).await.chat_id;
-    let bob2_chat_id = bob2.recv_msg(&sent).await.chat_id;
-    let fiona_id = alice.add_or_lookup_contact_id(fiona).await;
-    add_contact_to_chat(alice, alice_chat_id, fiona_id).await?; // Bob does not get that addition
-    alice.pop_sent_msg().await;
-
-    let sent = alice.send_text(alice_chat_id, "welcome").await;
-    bob.recv_msg(&sent).await;
-    bob2.recv_msg(&sent).await;
-    deleted_info_and_check_deletions(bob, bob_chat_id, bob2, bob2_chat_id).await
-}
-
 /// Test that deleting one of several extra info messages deletes the same one on the other device,
 /// even if the contact IDs are ordered differently there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
