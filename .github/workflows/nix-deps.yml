@@ -3,6 +3,12 @@
 # This is expensive, so only do a few select cross builds rather than the full matrix.
 name: Nix cross builds
 
+# Cancel previously started workflow runs
+# when the branch is updated.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   pull_request:
     paths:
@@ -15,7 +21,7 @@ permissions: {}
 jobs:
   build:
     name: nix build
-    runs-on: ${{ vars.LINUX_RUNNER_LARGE || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
