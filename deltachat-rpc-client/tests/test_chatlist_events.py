@@ -52,12 +52,16 @@ def test_delivery_status(acf: RPCAccountFactory) -> None:
     alice.clear_all_events()
     bob.stop_io()
     alice.stop_io()
-    alice_chat_bob.send_text("hi")
+    alice_msg = alice_chat_bob.send_text("hi")
     wait_for_chatlist_and_specific_item(alice, chat_id=alice_chat_bob.id)
 
     alice.clear_all_events()
     alice.start_io()
+    alice_msg.wait_until_delivered()
     wait_for_chatlist_specific_item(alice, chat_id=alice_chat_bob.id)
+
+    chat_item = alice._rpc.get_chatlist_items_by_entries(alice.id, [alice_chat_bob.id])[str(alice_chat_bob.id)]
+    assert chat_item["summaryStatus"] == const.MessageState.OUT_DELIVERED
 
     bob.clear_all_events()
     bob.start_io()
@@ -66,11 +70,6 @@ def test_delivery_status(acf: RPCAccountFactory) -> None:
     msg = bob.get_message_by_id(event.msg_id)
     msg.get_snapshot().chat.accept()
     msg.mark_seen()
-
-    chat_item = alice._rpc.get_chatlist_items_by_entries(alice.id, [alice_chat_bob.id])[str(alice_chat_bob.id)]
-    assert chat_item["summaryStatus"] == const.MessageState.OUT_DELIVERED
-
-    alice.clear_all_events()
 
     while True:
         event = alice.wait_for_event()
