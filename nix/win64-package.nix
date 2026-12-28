@@ -1,7 +1,7 @@
 { pkgs, naersk, fenixPkgs, version }:
 packageName:
 let
-  pkgsWin64 = pkgs.pkgsCross.mingwW64;
+  pkgsWin64 = pkgs.pkgsCross.mingw-msvcrt-x86_64;
   rustTarget = pkgsWin64.stdenv.hostPlatform.rust.rustcTarget;
   toolchainWin = fenixPkgs.combine [
     fenixPkgs.stable.rustc
@@ -40,7 +40,7 @@ naerskWin.buildPackage {
     "-C"
     "linker=${targetCc}"
     "-L"
-    "native=${pkgs.pkgsCross.mingwW64.windows.mcfgthreads}/lib"
+    "native=${pkgsWin64.windows.mcfgthreads}/lib"
     "-L"
     "native=${pkgsWin64.windows.pthreads}/lib"
     "-C"
@@ -48,7 +48,13 @@ naerskWin.buildPackage {
     "-C"
     "link-arg=-lmcfgthread"
     "-C"
+    "link-arg=-lssp"
+    "-C"
     "link-arg=-Wl,-Bdynamic"
+    "-C"
+    "link-arg=-lmsvcrt" # open, write, close, required by libssp
+    "-C"
+    "link-arg=-ladvapi32" # __imp_CryptAcquireContextA
     "-C"
     "link-arg=-lntdll"
     "-C"
