@@ -130,7 +130,7 @@ jobs:
         run: '[ -z "$MERL1_CARGO_TARGET_DIR" ] || echo "CARGO_TARGET_DIR=$MERL1_CARGO_TARGET_DIR/$GITHUB_JOB" >> "$GITHUB_ENV"'
 
       - name: Install nextest
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e
         with:
           tool: nextest
 
