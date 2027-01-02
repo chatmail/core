@@ -2965,6 +2965,14 @@ async fn create_or_lookup_mailinglist_or_broadcast(
         return Ok(Some((chat_id, blocked, false)));
     }
 
+    if mime_parser
+        .get_header(HeaderDef::ChatGroupMemberRemoved)
+        .is_some()
+    {
+        info!(context, "Removal from a deleted channel (TRASH).");
+        return Ok(Some((ChatId::TRASH, Blocked::Not, false)));
+    }
+
     let name = mime_parser
         .get_header(HeaderDef::ChatGroupName)
         .unwrap_or("Broadcast Channel");

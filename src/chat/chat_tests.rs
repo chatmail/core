@@ -4045,6 +4045,15 @@ async fn test_remove_member_from_broadcast() -> Result<()> {
 
     assert_eq!(load_broadcast_secret(bob, bob_chat_id).await?, None);
 
+    tcm.section("Bob joins again and deletes the chat, then Alice removes him.");
+    let bob_chat_id = tcm.exec_securejoin_qr(bob, alice, &qr).await;
+    bob_chat_id.delete(bob).await?;
+    remove_contact_from_chat(alice, alice_chat_id, alice_bob_contact_id).await?;
+
+    let remove_msg = alice.pop_sent_msg().await;
+    bob.recv_msg_trash(&remove_msg).await;
+    assert!(get_chat_id_by_grpid(bob, &bob_chat.grpid).await?.is_none());
+
     Ok(())
 }
 
