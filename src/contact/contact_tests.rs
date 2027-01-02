@@ -1371,3 +1371,110 @@ async fn test_import_public_key_tiebreak() -> Result<()> {
 
     Ok(())
 }
+
+/// TODO comment
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_block_deletes_contact_data() -> Result<()> {
+    let mut tcm = TestContextManager::new();
+    let alice = &tcm.alice().await;
+    let alice2 = &tcm.alice().await;
+    let bob = &tcm.bob().await;
+    let fiona = &tcm.fiona().await;
+    for a in [alice, alice2] {
+        a.set_config_bool(Config::SyncMsgs, true).await?;
+    }
+
+    let avatar = bob.dir.path().join("avatar.png");
+    tokio::fs::write(
+        &avatar,
+        include_bytes!("../../test-data/image/avatar64x64.png"),
+    )
+    .await?;
+    bob.set_config(Config::Selfavatar, Some(avatar.to_str().unwrap()))
+        .await?;
+
+    let single = bob.create_chat(alice).await.id;
+    let small_group = bob.create_group_with_members("small", &[alice]).await;
+    let big_group = bob.create_group_with_members("big", &[alice, fiona]).await;
+    let mut chats = vec![];
+    for chat_id in [single, small_group, big_group] {
+        let sent = bob.send_text(chat_id, "from bob").await;
+        let msg = alice.recv_msg(&sent).await;
+        let msg2 = alice2.recv_msg(&sent).await;
+        if chat_id == big_group {
+            fiona.recv_msg(&sent).await.chat_id.accept(fiona).await?;
+        }
+        msg.chat_id.accept(alice).await?;
+        sync(alice, alice2).await;
+        chats.push((msg, msg2));
+    }
+    let [single, small_group, big_group] = &chats[..] else {
+        unreachable!();
+    };
+
+    let fiona_chat_id = Chatlist::try_load(fiona, 0, Some("big"), None)
+        .await?
+        .get_chat_id(0)?;
+    let sent = fiona.send_text(fiona_chat_id, "from fiona").await;
+    let fiona_msgs = [alice.recv_msg(&sent).await, alice2.recv_msg(&sent).await];
+
+    chat::save_msgs(alice, &[single.0.id]).await?;
+    sync(alice, alice2).await;
+
+    let bob_id = single.0.from_id;
+    let bob_contact = Contact::get_by_id(alice, bob_id).await?;
+    assert!(bob_contact.get_profile_image(alice).await?.is_some());
+
+    Contact::block(alice, bob_id).await?;
+    sync(alice, alice2).await;
+
+    for (a, single, small_group, big_group, fiona_msg) in [
+        (
+            alice,
+            &single.0,
+            &small_group.0,
+            &big_group.0,
+            &fiona_msgs[0],
+        ),
+        (
+            alice2,
+            &single.1,
+            &small_group.1,
+            &big_group.1,
+            &fiona_msgs[1],
+        ),
+    ] {
+        for msg in [single, small_group] {
+            assert!(Chat::load_from_db(a, msg.chat_id).await.is_err());
+        }
+        for msg in [single, small_group, big_group] {
+            assert!(Message::load_from_db_optional(a, msg.id).await?.is_none());
+        }
+        assert_eq!(a.get_last_msg_in(big_group.chat_id).await.id, fiona_msg.id);
+
+        let saved = a.get_self_chat().await;
+        assert_eq!(a.get_last_msg_in(saved.id).await.text, "from bob");
+
+        let bob_contact = Contact::get_by_id(a, single.from_id).await?;
+        assert_eq!(bob_contact.is_blocked(), true);
+        assert!(bob_contact.get_profile_image(a).await?.is_none());
+    }
+
+    for chat_id in Chatlist::try_load(bob, 0, None, None)
+        .await?
+        .iter()
+        .map(|(chat_id, _)| *chat_id)
+    {
+        if chat_id.is_special() {
+            continue;
+        }
+        let sent = bob.send_text(chat_id, "after block").await;
+        alice.recv_msg_trash(&sent).await;
+    }
+    assert_eq!(
+        alice.get_last_msg_in(big_group.0.chat_id).await.id,
+        fiona_msgs[0].id
+    );
+
+    Ok(())
+}

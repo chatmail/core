@@ -363,9 +363,11 @@ impl ChatId {
                             context,
                             "Blocking the contact {contact_id} to block a single chat."
                         );
-                        contact::set_blocked(context, Nosync, contact_id, true).await?;
+                        contact::set_blocked(context, sync, contact_id, true).await?;
                     }
                 }
+                // TODO comment
+                return Ok(());
             }
             Chattype::Group => {
                 info!(context, "Can't block groups yet, deleting the chat.");
@@ -380,7 +382,6 @@ impl ChatId {
         chatlist_events::emit_chatlist_changed(context);
 
         if sync.into() {
-            // NB: For a single chat this currently triggers `Contact::block()` on other devices.
             chat.sync(context, SyncAction::Block)
                 .await
                 .log_err(context)

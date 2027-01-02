@@ -485,6 +485,27 @@ pub(crate) async fn receive_imf_inner(
             }
         };
 
+    if mime_parser.incoming && Contact::is_blocked_load(context, from_id).await? {
+        info!(context, "Sender {from_id} is blocked (TRASH).");
+        let received_msg = trash().await?;
+        // TODO comment
+        if let PreMessageMode::Pre {
+            post_msg_rfc724_mid,
+            ..
+        } = &mime_parser.pre_message
+            && !msg_is_downloaded_for(context, post_msg_rfc724_mid).await?
+        {
+            context
+                .sql
+                .transaction(|tx| insert_tombstone(tx, post_msg_rfc724_mid, false))
+                .await?;
+        }
+        if !context.get_config_bool(Config::BccSelf).await? {
+            mark_msg_for_deletion(context, rfc724_mid).await?;
+        }
+        return Ok(received_msg);
+    }
+
     // Lookup parent message.
     //
     // This may be useful to assign the message to
@@ -1114,25 +1135,15 @@ async fn do_chat_assignment(
         } else {
             Blocked::Request
         };
-        let create_blocked = if let Some(ChatIdBlocked { id: _, blocked }) = test_single_chat {
-            match blocked {
-                Blocked::Request => create_blocked_default,
-                Blocked::Not => Blocked::Not,
-                Blocked::Yes => {
-                    if Contact::is_blocked_load(context, from_id).await? {
-                        // User has blocked the contact.
-                        // Block the group contact created as well.
-                        Blocked::Yes
-                    } else {
-                        // Single chat is blocked, but the contact is not.
-                        // This happens when single chat is hidden
-                        // during scanning of a group invitation code.
-                        create_blocked_default
-                    }
-                }
-            }
-        } else {
-            create_blocked_default
+        let create_blocked = match test_single_chat {
+            Some(ChatIdBlocked {
+                blocked: Blocked::Not,
+                ..
+            }) => Blocked::Not,
+            // If the single chat is blocked, the contact is not.
+            // This happens when single chat is hidden
+            // during scanning of a group invitation code.
+            _ => create_blocked_default,
         };
 
         match &chat_assignment {
@@ -1184,7 +1195,6 @@ async fn do_chat_assignment(
         // if the chat is somehow blocked but we want to create a non-blocked chat,
         // unblock the chat
         if chat_id_blocked != Blocked::Not
-            && create_blocked != Blocked::Yes
             && !matches!(chat_assignment, ChatAssignment::MailingListOrBroadcast)
             && let Some(chat_id) = chat_id
         {
@@ -1194,12 +1204,7 @@ async fn do_chat_assignment(
 
         if chat_id.is_none() {
             // Try to create a single chat.
-            let contact = Contact::get_by_id(context, from_id).await?;
-            let create_blocked = match contact.is_blocked() {
-                true => Blocked::Yes,
-                false if is_bot => Blocked::Not,
-                false => Blocked::Request,
-            };
+            let create_blocked = create_blocked_default;
 
             if let Some(chat) = test_single_chat {
                 chat_id = Some(chat.id);

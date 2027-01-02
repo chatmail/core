@@ -4757,13 +4757,17 @@ async fn test_sync_blocked() -> Result<()> {
     assert_eq!(alice1.get_chat(bob).await.blocked, Blocked::Not);
     a0b_chat_id.block(alice0).await?;
     sync(alice0, alice1).await;
-    assert_eq!(alice1.get_chat(bob).await.blocked, Blocked::Yes);
-    a0b_chat_id.unblock(alice0).await?;
-    sync(alice0, alice1).await;
-    assert_eq!(alice1.get_chat(bob).await.blocked, Blocked::Not);
-
-    // Unblocking a single chat doesn't unblock the contact currently.
+    let a1b_contact = alice1.add_or_lookup_contact(bob).await;
+    assert_eq!(a1b_contact.is_blocked(), true);
+    for (a, contact_id) in [(alice0, a0b_contact_id), (alice1, a1b_contact.id)] {
+        assert!(
+            ChatIdBlocked::lookup_by_contact(a, contact_id)
+                .await?
+                .is_none()
+        );
+    }
     Contact::unblock(alice0, a0b_contact_id).await?;
+    sync(alice0, alice1).await;
 
     assert!(!alice1.add_or_lookup_contact(bob).await.is_blocked());
     Contact::block(alice0, a0b_contact_id).await?;
@@ -4863,27 +4867,20 @@ async fn test_sync_block_before_first_msg() -> Result<()> {
     a0b_chat_id.block(alice0).await?;
     let a0b_contact = Contact::get_by_id(alice0, a0b_contact_id).await?;
     assert_eq!(a0b_contact.origin, Origin::IncomingUnknownFrom);
-    assert_eq!(
-        Chat::load_from_db(alice0, a0b_chat_id).await?.blocked,
-        Blocked::Yes
-    );
+    assert!(Chat::load_from_db(alice0, a0b_chat_id).await.is_err());
 
     sync(alice0, alice1).await;
     let alice1_contacts = Contact::get_all(alice1, 0, None).await?;
     assert_eq!(alice1_contacts.len(), 0);
 
-    let rcvd_msg = alice1.recv_msg(&sent_msg).await;
-    let a1b_contact_id = rcvd_msg.from_id;
-    let a1b_contact = Contact::get_by_id(alice1, a1b_contact_id).await?;
-    assert_eq!(a1b_contact.origin, Origin::IncomingUnknownFrom);
-    let ChatIdBlocked {
-        id: a1b_chat_id,
-        blocked: a1b_chat_blocked,
-    } = ChatIdBlocked::lookup_by_contact(alice1, a1b_contact_id)
-        .await?
-        .unwrap();
-    assert_eq!(a1b_chat_blocked, Blocked::Yes);
-    assert_eq!(rcvd_msg.chat_id, a1b_chat_id);
+    alice1.recv_msg_trash(&sent_msg).await;
+    let a1b_contact = alice1.add_or_lookup_contact(bob).await;
+    assert_eq!(a1b_contact.is_blocked(), true);
+    assert!(
+        ChatIdBlocked::lookup_by_contact(alice1, a1b_contact.id)
+            .await?
+            .is_none()
+    );
     Ok(())
 }
 
@@ -5241,7 +5238,6 @@ async fn test_blocked_bob_cant_join_chat() -> Result<()> {
     tcm.exec_securejoin_qr_multi_device(bob, &[alice1, alice2], &qr)
         .await;
     alice2.assert_warn("blocked").await;
-    alice2.assert_warn("blocked").await;
     let alice1_bob_id = alice1.add_or_lookup_contact_id(bob).await;
     assert_eq!(get_chat_contacts(alice1, alice1_chat_id).await?.len(), 2);
     // "vg-member-added" from alice1 adds bob for alice2 to provide membership consistency on
@@ -5252,11 +5248,10 @@ async fn test_blocked_bob_cant_join_chat() -> Result<()> {
     tcm.exec_securejoin_qr(bob, alice1, &qr).await;
     // Bob can join again if he isn't blocked.
     assert_eq!(get_chat_contacts(alice1, alice1_chat_id).await?.len(), 2);
-    Contact::block(alice1, alice1_bob_id).await?;
     remove_contact_from_chat(alice1, alice1_chat_id, alice1_bob_id).await?;
     bob.recv_msg(&alice1.pop_sent_msg().await).await;
+    Contact::block(alice1, alice1_bob_id).await?;
     tcm.exec_securejoin_qr(bob, alice1, &qr).await;
-    alice1.assert_warn("blocked").await;
     let members = get_chat_contacts(alice1, alice1_chat_id).await?;
     assert_eq!(members.len(), 1);
     assert!(members.contains(&ContactId::SELF));
@@ -5287,7 +5282,7 @@ async fn test_blocked_bob_cant_create_single_chat_via_securejoin() -> Result<()>
     assert_eq!(get_chat_cnt(alice2).await?, chat_cnt);
     tcm.exec_securejoin_qr_multi_device(bob, &[alice1, alice2], &qr)
         .await;
-    for _ in 0..3 {
+    for _ in 0..2 {
         alice2.assert_warn("blocked").await;
     }
     assert_eq!(get_chat_cnt(alice1).await?, chat_cnt + 1);

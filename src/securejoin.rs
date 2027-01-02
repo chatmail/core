@@ -622,10 +622,6 @@ pub(crate) async fn handle_securejoin_handshake(
             }
             info!(context, "Auth code and fingerprint match.",);
 
-            if sender_contact.blocked {
-                warn!(context, "Ignoring {step} message: {contact_id} is blocked.");
-                return Ok(HandshakeMessage::Ignore);
-            }
             contact_id.regossip_keys(context).await?;
             // for setup-contact, make Alice's single chat with Bob visible
             // (secure-join-information are shown in the group chat)

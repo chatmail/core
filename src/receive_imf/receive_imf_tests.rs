@@ -1200,6 +1200,7 @@ async fn test_no_private_reply_to_blocked_account() -> Result<()> {
     let mut tcm = TestContextManager::new();
     let alice = tcm.alice().await;
     let bob = tcm.bob().await;
+    let fiona = tcm.fiona().await;
 
     tcm.section("Bob creates a group");
     let group_id = chat::create_group(&bob, "Group").await?;
@@ -1207,7 +1208,10 @@ async fn test_no_private_reply_to_blocked_account() -> Result<()> {
         &bob,
         time(),
         group_id,
-        &[bob.add_or_lookup_contact(&alice).await.id],
+        &[
+            bob.add_or_lookup_contact_id(&alice).await,
+            bob.add_or_lookup_contact_id(&fiona).await,
+        ],
     )
     .await?;
 
@@ -1233,7 +1237,7 @@ async fn test_no_private_reply_to_blocked_account() -> Result<()> {
 
     let alice_bob_chat = alice.create_chat(&bob).await;
     let sent2 = alice.send_msg(alice_bob_chat.id, &mut msg_out).await;
-    bob.recv_msg(&sent2).await;
+    bob.recv_msg_trash(&sent2).await;
 
     // check that no contact request was created
     let chats = Chatlist::try_load(&bob, 0, None, None).await.unwrap();
@@ -1247,15 +1251,18 @@ async fn test_no_private_reply_to_blocked_account() -> Result<()> {
     assert_eq!(received.text, "Hello all!");
 
     tcm.section("Bob unblocks Alice");
-    // test if the blocked chat is restored correctly
     Contact::unblock(&bob, bob.add_or_lookup_contact(&alice).await.id).await?;
+    let chats = Chatlist::try_load(&bob, 0, None, None).await.unwrap();
+    assert_eq!(chats.len(), 1);
+    let sent3 = alice.send_text(alice_bob_chat.id, "After unblocking").await;
+    bob.recv_msg(&sent3).await;
     let chats = Chatlist::try_load(&bob, 0, None, None).await.unwrap();
     assert_eq!(chats.len(), 2);
     let chat_id = chats.get_chat_id(0).unwrap();
     let chat = Chat::load_from_db(&bob, chat_id).await.unwrap();
     assert_eq!(chat.typ, Chattype::Single);
     let received = bob.get_last_msg().await;
-    assert_eq!(received.text, "Private reply");
+    assert_eq!(received.text, "After unblocking");
 
     Ok(())
 }
@@ -1265,7 +1272,7 @@ async fn test_no_private_reply_to_blocked_account() -> Result<()> {
 /// 1. If you blocked some spammer using DC, the single chat messages with that contact
 ///    are not received, but they could easily bypass this restriction creating
 ///    a new group with only you two as member.
-/// 2. A blocked group was sometimes not unblocked when an unblocked
+/// 2. A group created by a blocked contact was sometimes not shown when an unblocked
 ///    contact sent a message into it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_blocked_contact_creates_group() -> Result<()> {
@@ -1282,10 +1289,8 @@ async fn test_blocked_contact_creates_group() -> Result<()> {
         .await;
 
     let sent = bob.send_text(group_id, "Heyho, I'm a spammer!").await;
-    let rcvd = alice.recv_msg(&sent).await;
-    // Alice blocked Bob, so she shouldn't be notified.
-    assert_eq!(rcvd.state, MessageState::InSeen);
-    assert_eq!(rcvd.chat_blocked, Blocked::Yes);
+    alice.recv_msg_trash(&sent).await;
+    assert_eq!(Chatlist::try_load(&alice, 0, None, None).await?.len(), 0);
 
     // Fiona didn't block Bob, though, so she gets the message
     let rcvd = fiona.recv_msg(&sent).await;
@@ -1295,12 +1300,17 @@ async fn test_blocked_contact_creates_group() -> Result<()> {
     rcvd.chat_id.accept(&fiona).await?;
     let sent = fiona.send_text(rcvd.chat_id, "Hello from Fiona").await;
 
-    // The group is unblocked now that Fiona sent a message to it
+    // The group is created now that Fiona sent a message to it
     let rcvd = alice.recv_msg(&sent).await;
     assert_eq!(rcvd.chat_blocked, Blocked::Request);
-    // In order not to lose context, Bob's message should also be shown in the group
-    let msgs = chat::get_chat_msgs(&alice, rcvd.chat_id).await?;
-    assert_eq!(msgs.len(), 3);
+    let bob_id = alice.add_or_lookup_contact_id(&bob).await;
+    assert_eq!(
+        alice
+            .sql
+            .count("SELECT COUNT(*) FROM msgs WHERE from_id=?", (bob_id,))
+            .await?,
+        0
+    );
 
     Ok(())
 }
@@ -1318,7 +1328,7 @@ async fn test_blocked_contact_sends_reaction() -> Result<()> {
 
     crate::reaction::send_reaction(bob, bob_msg_id, "👍").await?;
     let sent = bob.pop_sent_msg().await;
-    alice.recv_msg_hidden(&sent).await;
+    alice.recv_msg_trash(&sent).await;
     alice.emit_event(EventType::Test);
 
     while let Some(ev) = alice.evtracker.recv().await {
