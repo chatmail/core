@@ -4,6 +4,7 @@
 
 use rustls::RootCertStore;
 use rustls::client::{verify_server_cert_signed_by_trust_anchor, verify_server_name};
+use rustls::crypto::WebPkiSupportedAlgorithms;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::server::ParsedCertificate;
 use tokio_rustls::rustls;
@@ -17,15 +18,21 @@ pub(super) struct CustomCertificateVerifier {
 
     /// Expected SPKI hash as a base64 of SHA-256.
     spki_hash: Option<String>,
+
+    signature_verification_algorithms: WebPkiSupportedAlgorithms,
 }
 
 impl CustomCertificateVerifier {
-    pub(super) fn new(spki_hash: Option<String>) -> Self {
+    pub(super) fn new(
+        spki_hash: Option<String>,
+        signature_verification_algorithms: WebPkiSupportedAlgorithms,
+    ) -> Self {
         let root_cert_store =
             RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         Self {
             root_cert_store,
             spki_hash,
+            signature_verification_algorithms,
         }
     }
 }
@@ -51,7 +58,7 @@ impl rustls::client::danger::ServerCertVerifier for CustomCertificateVerifier {
 
         let spki = parsed_certificate.subject_public_key_info();
 
-        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        let provider = super::crypto_provider();
 
         if let ServerName::DnsName(dns_name) = server_name
             && dns_name.as_ref().starts_with("_")
@@ -97,9 +104,12 @@ impl rustls::client::danger::ServerCertVerifier for CustomCertificateVerifier {
         cert: &CertificateDer<'_>,
         dss: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        let provider = rustls::crypto::aws_lc_rs::default_provider();
-        let supported_schemes = &provider.signature_verification_algorithms;
-        rustls::crypto::verify_tls12_signature(message, cert, dss, supported_schemes)
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.signature_verification_algorithms,
+        )
     }
 
     fn verify_tls13_signature(
@@ -108,15 +118,15 @@ impl rustls::client::danger::ServerCertVerifier for CustomCertificateVerifier {
         cert: &CertificateDer<'_>,
         dss: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        let provider = rustls::crypto::aws_lc_rs::default_provider();
-        let supported_schemes = &provider.signature_verification_algorithms;
-        rustls::crypto::verify_tls13_signature(message, cert, dss, supported_schemes)
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.signature_verification_algorithms,
+        )
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        let provider = rustls::crypto::aws_lc_rs::default_provider();
-        provider
-            .signature_verification_algorithms
-            .supported_schemes()
+        self.signature_verification_algorithms.supported_schemes()
     }
 }
