@@ -125,7 +125,10 @@ jobs:
       matrix:
         arch: [x86_64, aarch64]
 
-    runs-on: macos-latest
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
+    env:
+      # Release builds should never read compiler caches
+      RUSTC_WRAPPER: ""
     steps:
       - uses: actions/checkout@v7
         with:
