@@ -3,9 +3,7 @@ use strum::IntoEnumIterator;
 use tempfile::tempdir;
 
 use super::*;
-use crate::chat::{
-    Chat, MuteDuration, add_device_msg, get_chat_contacts, get_chat_msgs, send_msg, set_muted,
-};
+use crate::chat::{Chat, MuteDuration, add_device_msg, get_chat_msgs, send_msg, set_muted};
 use crate::chatlist::Chatlist;
 use crate::constants::{Chattype, DEFAULT_MAX_SMTP_RCPT_TO};
 use crate::message::Message;
@@ -458,17 +456,6 @@ async fn test_search_unaccepted_requests() -> Result<()> {
     );
     assert_eq!(t.search_msgs(None, "foobar").await?.len(), 0);
     assert_eq!(t.search_msgs(Some(chat_id), "foobar").await?.len(), 0);
-
-    let contact_ids = get_chat_contacts(t, chat_id).await?;
-    Contact::unblock(t, *contact_ids.first().unwrap()).await?;
-
-    assert_eq!(Chatlist::try_load(t, 0, None, None).await?.len(), 1);
-    assert_eq!(
-        Chatlist::try_load(t, 0, Some("BobBar"), None).await?.len(),
-        1
-    );
-    assert_eq!(t.search_msgs(None, "foobar").await?.len(), 1);
-    assert_eq!(t.search_msgs(Some(chat_id), "foobar").await?.len(), 1);
 
     Ok(())
 }

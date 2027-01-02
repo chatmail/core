@@ -1608,6 +1608,7 @@ void            dc_delete_chat               (dc_context_t* context, uint32_t ch
  * contacts, so blocked channels can be discovered and unblocked
  * the same way as the contacts. Blocking group chats deletes the
  * chat without blocking any contacts, so it may pop up again later.
+ * TODO comment
  *
  * @memberof dc_context_t
  * @param context The context object as returned from dc_context_new().
@@ -2211,6 +2212,7 @@ dc_array_t*     dc_get_blocked_contacts      (dc_context_t* context);
 
 /**
  * Block or unblock a contact.
+ * TODO comment
  * May result in a #DC_EVENT_CONTACTS_CHANGED event.
  *
  * @memberof dc_context_t

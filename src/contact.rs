@@ -1,7 +1,7 @@
 //! Contacts module
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BTreeSet, BinaryHeap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -21,7 +21,7 @@ use tokio::task;
 use tokio::time::{Duration, timeout};
 
 use crate::blob::BlobObject;
-use crate::chat::ChatId;
+use crate::chat::{ChatId, ChatIdBlocked};
 use crate::color::str_to_color;
 use crate::config::Config;
 use crate::constants::{self, Blocked, Chattype};
@@ -32,7 +32,7 @@ use crate::key::{
     self_fingerprint_opt,
 };
 use crate::log::{LogExt, warn};
-use crate::message::MessageState;
+use crate::message::{self, Message, MsgId};
 use crate::mimeparser::AvatarAction;
 use crate::param::{Param, Params};
 use crate::pgp::{addresses_from_public_key, merge_openpgp_certificates};
@@ -790,6 +790,7 @@ impl Contact {
     }
 
     /// Block the given contact.
+    /// TODO comment
     pub async fn block(context: &Context, id: ContactId) -> Result<()> {
         set_blocked(context, Sync, id, true).await
     }
@@ -797,18 +798,6 @@ impl Contact {
     /// Unblock the given contact.
     pub async fn unblock(context: &Context, id: ContactId) -> Result<()> {
         set_blocked(context, Sync, id, false).await
-    }
-
-    /// Mark messages from a contact as noticed.
-    pub async fn mark_noticed(context: &Context, id: ContactId) -> Result<()> {
-        context
-            .sql
-            .execute(
-                "UPDATE msgs SET state=? WHERE from_id=? AND state=?;",
-                (MessageState::InNoticed, id, MessageState::InFresh),
-            )
-            .await?;
-        Ok(())
     }
 
     /// Returns whether contact is a bot.
@@ -1695,29 +1684,21 @@ pub(crate) async fn set_blocked(
             )
             .await?;
 
-        // also (un)block all chats with _only_ this contact - we do not delete them to allow a
-        // non-destructive blocking->unblocking.
-        // (Maybe, beside single chats (type=100) we should also block group chats with only this user.
-        // However, I'm not sure about this point; it may be confusing if the user wants to add other people;
-        // this would result in recreating the same group...)
-        if context
-            .sql
-            .execute(
-                r#"
-UPDATE chats
-SET blocked=?
-WHERE type=? AND id IN (
-  SELECT chat_id FROM chats_contacts WHERE contact_id=?
-);
-"#,
-                (new_blocking, Chattype::Single, contact_id),
-            )
-            .await
-            .is_ok()
-        {
-            Contact::mark_noticed(context, contact_id).await?;
-            context.emit_event(EventType::ContactsChanged(Some(contact_id)));
+        if new_blocking {
+            delete_blocked_contact_data(context, contact_id).await?;
+        } else {
+            // TODO comment
+            context
+                .sql
+                .execute(
+                    "UPDATE chats SET blocked=? WHERE type=? AND id IN (
+                       SELECT chat_id FROM chats_contacts WHERE contact_id=?
+                     )",
+                    (Blocked::Not, Chattype::Single, contact_id),
+                )
+                .await?;
         }
+        context.emit_event(EventType::ContactsChanged(Some(contact_id)));
 
         // also unblock mailinglist
         // if the contact is a mailinglist address explicitly created to allow unblocking
@@ -1748,6 +1729,77 @@ WHERE type=? AND id IN (
 
     chatlist_events::emit_chatlist_changed(context);
     Ok(())
+}
+
+/// TODO comment
+async fn delete_blocked_contact_data(context: &Context, contact_id: ContactId) -> Result<()> {
+    let chat_ids: Vec<ChatId> = context
+        .sql
+        .query_map_vec(
+            "SELECT c.id FROM chats c
+             JOIN chats_contacts cc ON cc.chat_id=c.id
+             WHERE c.id>? AND c.type<>?
+               AND cc.contact_id=?3 AND cc.add_timestamp>=cc.remove_timestamp
+               AND NOT EXISTS (
+                 SELECT 1 FROM chats_contacts other
+                 WHERE other.chat_id=c.id AND other.contact_id NOT IN (?3, ?4)
+                   AND other.add_timestamp>=other.remove_timestamp
+               )",
+            (
+                ChatId::LAST_SPECIAL,
+                Chattype::OutBroadcast,
+                contact_id,
+                ContactId::SELF,
+            ),
+            |row| Ok(row.get(0)?),
+        )
+        .await?;
+    for chat_id in chat_ids {
+        chat_id.delete_ext(context, Nosync).await?;
+    }
+
+    let self_chat_id = ChatIdBlocked::lookup_by_contact(context, ContactId::SELF)
+        .await?
+        .map(|chat| chat.id)
+        .unwrap_or_default();
+    let msg_ids: Vec<MsgId> = context
+        .sql
+        .query_map_vec(
+            "SELECT id FROM msgs WHERE from_id=? AND chat_id NOT IN (?, ?)",
+            (contact_id, ChatId::TRASH, self_chat_id),
+            |row| Ok(row.get(0)?),
+        )
+        .await?;
+    let mut modified_chat_ids = BTreeSet::new();
+    let mut pinned_messages_changed_chat_ids = BTreeSet::new();
+    for &msg_id in &msg_ids {
+        // the message may already be deleted together with its webxdc instance
+        let Some(msg) = Message::load_from_db_optional(context, msg_id).await? else {
+            continue;
+        };
+        context
+            .sql
+            .execute(
+                "UPDATE imap SET target='' WHERE rfc724_mid IN (?, ?) AND rfc724_mid!=''",
+                (&msg.rfc724_mid, &msg.pre_rfc724_mid),
+            )
+            .await?;
+        message::delete_msg_locally(context, &msg).await?;
+        modified_chat_ids.insert(msg.chat_id);
+        if msg.is_pinned() {
+            pinned_messages_changed_chat_ids.insert(msg.chat_id);
+        }
+    }
+    message::delete_msgs_locally_done(
+        context,
+        &msg_ids,
+        modified_chat_ids,
+        pinned_messages_changed_chat_ids,
+    )
+    .await?;
+    context.scheduler.interrupt_inbox().await;
+
+    set_profile_image(context, contact_id, &AvatarAction::Delete).await
 }
 
 /// Set profile image for a contact.

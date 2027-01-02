@@ -258,7 +258,8 @@ class TestOfflineChat:
         lp.sec("Create a group chat with a contact")
         ac2 = acfactory.get_pseudo_configured_account()
         contact = ac1.create_contact(ac2)
-        group = ac1.create_group_chat("title", contacts=[contact])
+        ac3 = acfactory.get_pseudo_configured_account()
+        group = ac1.create_group_chat("title", contacts=[contact, ac3])
         group.send_text("First group message")
 
         lp.sec("ac1 blocks contact")
@@ -267,6 +268,7 @@ class TestOfflineChat:
 
         lp.sec("ac1 removes contact from their group")
         group.remove_contact(contact)
+        assert contact not in group.get_contacts()
         assert contact.is_blocked()
 
     def test_get_set_profile_image_simple(self, ac1, data):

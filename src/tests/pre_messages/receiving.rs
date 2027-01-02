@@ -6,8 +6,10 @@ use crate::EventType;
 use crate::chat;
 use crate::chat::send_msg;
 use crate::config::Config;
-use crate::contact;
-use crate::download::{DownloadState, PRE_MSG_ATTACHMENT_SIZE_THRESHOLD, PostMsgMetadata};
+use crate::contact::{self, Contact};
+use crate::download::{
+    DownloadState, PRE_MSG_ATTACHMENT_SIZE_THRESHOLD, PostMsgMetadata, msg_is_downloaded_for,
+};
 use crate::headerdef::HeaderDef;
 use crate::headerdef::HeaderDefMap;
 use crate::imap::prefetch_should_download;
@@ -1053,5 +1055,25 @@ async fn test_bot_pre_message_notifications() -> Result<()> {
     let msg = bob.get_last_msg().await;
     assert_eq!(msg.download_state, DownloadState::Done);
 
+    Ok(())
+}
+
+/// TODO comment
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_pre_message_from_blocked_contact() -> Result<()> {
+    let mut tcm = TestContextManager::new();
+    let alice = &tcm.alice().await;
+    let bob = &tcm.bob().await;
+    let alice_group_id = alice.create_group_with_members("test group", &[bob]).await;
+    Contact::block(bob, bob.add_or_lookup_contact_id(alice).await).await?;
+
+    let (pre_message, post_message, _alice_msg_id) =
+        send_large_file_message(alice, alice_group_id, Viewtype::File, &vec![0u8; 1_000_000])
+            .await?;
+    let post_mid = post_message.load_from_db().await.rfc724_mid;
+
+    bob.recv_msg_trash(&pre_message).await;
+    assert!(msg_is_downloaded_for(bob, &post_mid).await?);
+    bob.recv_msg_trash(&post_message).await;
     Ok(())
 }

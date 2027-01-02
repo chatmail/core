@@ -781,6 +781,7 @@ impl CommandApi {
         ChatId::new(chat_id).accept(&ctx).await
     }
 
+    /// TODO comment
     async fn block_chat(&self, account_id: u32, chat_id: u32) -> Result<()> {
         let ctx = self.get_context(account_id).await?;
         ChatId::new(chat_id).block(&ctx).await
@@ -1610,6 +1611,7 @@ impl CommandApi {
             .map(|id| id.to_u32())
     }
 
+    /// TODO comment
     async fn block_contact(&self, account_id: u32, contact_id: u32) -> Result<()> {
         let ctx = self.get_context(account_id).await?;
         Contact::block(&ctx, ContactId::new(contact_id)).await
