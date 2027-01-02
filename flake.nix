@@ -4,20 +4,10 @@
     fenix.url = "github:nix-community/fenix";
     fenix.inputs.nixpkgs.follows = "nixpkgs";
     flake-utils.url = "github:numtide/flake-utils";
-    naersk = {
-      url = "github:nix-community/naersk";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.fenix.follows = "fenix";
-    };
     nix-filter.url = "github:numtide/nix-filter";
     nixpkgs.url = "github:nixos/nixpkgs/master";
-    android = {
-      url = "github:tadfisher/android-nixpkgs";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.flake-utils.follows = "flake-utils";
-    };
   };
-  outputs = { nixpkgs, flake-utils, nix-filter, naersk, fenix, android, ... }:
+  outputs = { nixpkgs, flake-utils, nix-filter, fenix, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
@@ -27,7 +17,7 @@
           fenixPkgs.stable.cargo
           fenixPkgs.stable.rust-std
         ];
-        naersk' = pkgs.callPackage naersk {
+        rustPlatform = pkgs.makeRustPlatform {
           cargo = fenixToolchain;
           rustc = fenixToolchain;
         };
@@ -80,11 +70,11 @@
           lockFile = ./Cargo.lock;
         };
         mkRustPackage = packageName:
-          naersk'.buildPackage {
+          rustPlatform.buildRustPackage {
             pname = packageName;
-            cargoBuildOptions = x: x ++ [ "--package" packageName ];
-            inherit version;
+            inherit version cargoLock;
             src = pkgs.lib.cleanSource ./.;
+            cargoBuildFlags = [ "--package" packageName ];
             nativeBuildInputs = [
               pkgs.perl # Needed to build vendored OpenSSL.
             ];
@@ -93,19 +83,15 @@
           };
 
         mkWin64RustPackage = pkgs.callPackage ./nix/win64-package.nix {
-          inherit naersk fenixPkgs version;
+          inherit fenixPkgs version cargoLock;
         };
 
-        mkWin32RustPackage = pkgs.callPackage ./nix/win32-package.nix {
-          inherit naersk fenixPkgs version;
+        mkCrossRustPackage = import ./nix/cross-rust-package.nix {
+          inherit nixpkgs arch2targets fenixPkgs system rustSrc version cargoLock;
         };
 
-        mkCrossRustPackage = pkgs.callPackage ./nix/cross-rust-package.nix {
-          inherit nixpkgs arch2targets naersk fenixPkgs system rustSrc version;
-        };
-
-        mkAndroidRustPackage = pkgs.callPackage ./nix/android-package.nix {
-          inherit naersk fenixPkgs system rustSrc android version;
+        mkAndroidRustPackage = import ./nix/android-package.nix {
+          inherit nixpkgs fenixPkgs system rustSrc version cargoLock;
         };
 
         mkAndroidPackages = arch:
@@ -154,12 +140,6 @@
             deltachat-rpc-server-win64 = mkWin64RustPackage "deltachat-rpc-server";
             deltachat-rpc-server-win64-wheel =
               mkWheel { rpc-server = deltachat-rpc-server-win64; arch = "win64"; binaryName = "deltachat-rpc-server.exe"; };
-
-            deltachat-repl-win32 = mkWin32RustPackage "deltachat-repl";
-            deltachat-rpc-server-win32 = mkWin32RustPackage "deltachat-rpc-server";
-            deltachat-rpc-server-win32-wheel =
-              mkWheel
-                { rpc-server = deltachat-rpc-server-win32; arch = "win32"; binaryName = "deltachat-rpc-server.exe"; };
 
             # Run `nix build .#docs` to get C docs generated in `./result/`.
             docs = pkgs.callPackage ./nix/c-docs.nix { inherit version; };
