@@ -96,10 +96,6 @@
           inherit naersk fenixPkgs version;
         };
 
-        mkWin32RustPackage = pkgs.callPackage ./nix/win32-package.nix {
-          inherit naersk fenixPkgs version;
-        };
-
         mkCrossRustPackage = pkgs.callPackage ./nix/cross-rust-package.nix {
           inherit nixpkgs arch2targets naersk fenixPkgs system rustSrc version;
         };
@@ -154,12 +150,6 @@
             deltachat-rpc-server-win64 = mkWin64RustPackage "deltachat-rpc-server";
             deltachat-rpc-server-win64-wheel =
               mkWheel { rpc-server = deltachat-rpc-server-win64; arch = "win64"; binaryName = "deltachat-rpc-server.exe"; };
-
-            deltachat-repl-win32 = mkWin32RustPackage "deltachat-repl";
-            deltachat-rpc-server-win32 = mkWin32RustPackage "deltachat-rpc-server";
-            deltachat-rpc-server-win32-wheel =
-              mkWheel
-                { rpc-server = deltachat-rpc-server-win32; arch = "win32"; binaryName = "deltachat-rpc-server.exe"; };
 
             # Run `nix build .#docs` to get C docs generated in `./result/`.
             docs = pkgs.callPackage ./nix/c-docs.nix { inherit version; };

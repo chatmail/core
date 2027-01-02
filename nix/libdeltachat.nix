@@ -12,11 +12,18 @@ pkgs.stdenv.mkDerivation {
   cargoDeps = pkgs.rustPlatform.importCargoLock cargoLock;
 
   nativeBuildInputs = [
+    pkgs.pkg-config
     pkgs.perl # Needed to build vendored OpenSSL.
     pkgs.cmake
     rustPlatform.cargoSetupHook
     fenixPkgs.stable.rustc
     fenixPkgs.stable.cargo
+  ];
+
+  buildInputs = [
+    pkgs.sqlcipher
+    pkgs.openssl
+    pkgs.aws-lc
   ];
 
   postInstall = ''

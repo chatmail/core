@@ -23,7 +23,6 @@ jobs:
         installable:
           - deltachat-rpc-server-arm64-v8a-android
           - deltachat-rpc-server-armv6l-linux
-          - deltachat-rpc-server-win32
           - deltachat-rpc-server-win64
     steps:
       - uses: actions/checkout@v7
